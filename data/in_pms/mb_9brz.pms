@@ -1,0 +1,13 @@
+# WARNING: template under review. Not used in the example configurations.
+# The registry marks the membrane frame of pdb_9brz as needs_review: its
+# orientation in the bilayer has not been reviewed, and the one frame
+# reviewed so far (pdb_6rd4) places its protein outside the bilayer. Do not
+# take the membrane position of this template as validated; see
+# data/templates/PROVENANCE.md.
+MMER_ID = pdb_9brz
+MMER_ISO = 0.25
+PMER_L = 5
+PMER_L_MAX = 1.0
+PMER_OCC = 1.45
+PMER_OVER_TOL = 0.25
+PMER_REVERSE_NORMALS = False

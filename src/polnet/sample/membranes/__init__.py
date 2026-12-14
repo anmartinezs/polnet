@@ -1,11 +1,24 @@
 """Membranes sub-package: lipid bilayer generators.
 
-Re-exports the membrane data holder, abstract generator, factory,
-configuration file loader, and all registered concrete generators
-(sphere, ellipsoid, toroid, curvatubes).
+Turns an ``.mbs`` configuration file into membrane draws. It takes the
+keys of a parsed ``.mbs`` file, and the shape and the voxel size of the
+VOI. It gives back one draw per membrane: the bilayer thickness, the
+shape field on the VOI grid and the geometry record, with the mask and
+the surface on a full draw.
 
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
+* :class:`~polnet.sample.membranes.mb_file.MbFile` is the ``.mbs``
+  loader.
+* :class:`~polnet.sample.membranes.mb_factory.MbFactory` builds, from
+  the keys, the generator registered under their ``MB_TYPE``.
+* :class:`~polnet.sample.membranes.mb.MbGen` is the abstract generator
+  and :class:`~polnet.sample.membranes.mb.Mb` the holder of one draw.
+* :class:`~polnet.sample.membranes.mb.MbSetResult` is what
+  :meth:`~polnet.sample.membranes.mb.MbGen.generate_set` returns for
+  the membranes it inserts in a VOI.
+
+Importing this module also imports the concrete generators (sphere,
+ellipsoid, toroid, and curvatubes when its module can be imported),
+which registers them in the factory.
 """
 
 from .mb import (

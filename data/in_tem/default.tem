@@ -1,6 +1,67 @@
+# Tilt scheme
 TILT_ANGS_RG = (-60, 60)
 TILT_ANGS_STEP = 3
+TILT_SCHEME = "dose_symmetric"
+
+# Noise model: "physics" (dose, Beer-Lambert, Poisson counts,
+# dose-driven damage) or "gaussian" (SNR target, fixed B-factor).
+NOISE_MODE = "physics"
+
+# Microscope and CTF, both modes
+VOLTAGE_KV = 300
+CS_MM = 2.7
+DEFOCUS_A = 40000
+AMPLITUDE_CONTRAST = 0.07
+PHASE_SHIFT_DEG = 0
+CTF_STRIP_COUNT = 6
+CTF_STRIP_OVERLAP = 3
+
+# Physics mode
+DOSE_E_PER_A2 = 120
+MEAN_FREE_PATH_NM = 350
+DQE = 0.85
+MTF_SIGMA_PX = 0.6
+# Scale of the projected excess potential (weak-phase contrast)
+PHASE_CONTRAST_SCALE = 1.0
+# Specimen angle = stage angle - offset, degrees (lamella pretilt)
+TILT_OFFSET_DEG = 0
+# Per-view normal error of the specimen angle, degrees
+TILT_ANGLE_JITTER_DEG = 0
+# Thickness map of the clean-ice count (physics mode): wedge nm per um,
+# its direction in degrees, ripple standard deviation and length in nm.
+# Each is a scalar or a [lo, hi] range drawn once per tomogram.
+THICKNESS_WEDGE_NM_PER_UM = 0
+THICKNESS_WEDGE_DIR_DEG = 0
+THICKNESS_RIPPLE_SD_NM = 0
+THICKNESS_RIPPLE_LENGTH_NM = 300
+# Amplitude e-folding dose of the contrast loss (dose envelope)
+CONTRAST_DOSE_E_A2 = 430
+
+# Gaussian mode
 DETECTOR_SNR = [1.0, 2.0]
+# Both modes: B-factor of the static CTF envelope, A^2
+CTF_B_FACTOR_A2 = 40
+
+# Micrograph misalignment, both modes; MALIGN_MAX = 0 disables it
 MALIGN_MIN = 1
 MALIGN_MAX = 1.5
 MALIGN_SG = 6.4
+
+# Reconstruction (rec output, both noise modes)
+# tilt -RADIAL cutoff falloff (cycles/pixel); this explicit value is
+# IMOD's WBP default filter (com/tilt.com).
+RECON_RADIAL = (0.35, 0.035)
+# tilt -FakeSIRTiterations N when N > 0; 30 = the "SIRT-like" IMOD
+# reconstruction; 0 = plain WBP.
+RECON_SIRT_ITERS = 0
+# ctfphaseflip on the contrast stack before tilt; True = a CTF
+# phase-flipped stack.
+RECON_CTF_FLIP = False
+# ctfphaseflip -DefocusTol (nm); IMOD com/ctfcorrection.com value.
+CTF_FLIP_DEFOCUS_TOL_NM = 50
+# ctfphaseflip -InterpolationWidth (pixels); same template value.
+CTF_FLIP_INTERP_WIDTH_PX = 15
+# Reserved: RECON_POST_FILTER must be None (no post-filter); BIN_FACTOR
+# is read but not used (no binning): keep 1.
+RECON_POST_FILTER = None
+BIN_FACTOR = 1

@@ -3,9 +3,6 @@
 Defines :class:`PmFile`, which parses ``.pms`` key-value
 configuration files and exposes monomer identity, density, and
 placement parameters to the membrane-bound protein generator.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
 """
 
 import ast
@@ -15,40 +12,44 @@ from pathlib import Path
 class PmFile:
     """Parser for ``.pms`` membrane-bound protein config files.
 
-    Reads key-value pairs from a text file (ignoring comments)
-    and stores them internally for retrieval by the protein
-    placement generator.
-
-    Attributes:
-        __params (dict): Parsed key-value configuration.
+    Reads the ``key = value`` lines of a text file, comments left out, and
+    holds them for the membrane protein generator. It starts empty and
+    :meth:`load` fills it; the keys of successive loads accumulate.
     """
 
-    def __init__(self):
-        """Initialise an empty membrane-bound protein configuration."""
-        self.__params = {}
+    def __init__(self) -> None:
+        self.__params: dict = {}
 
     @property
-    def type(self):
-        """Return the monomer identifier string, or None if not loaded."""
+    def type(self) -> str | None:
+        """The ``MMER_ID`` of what was loaded, or ``None`` without that key."""
         return self.__params.get("MMER_ID", None)
 
     def load(self, in_file: Path) -> dict:
-        """Load membrane-bound protein parameters from a ``.pms`` file.
+        """Load the parameters of a ``.pms`` file.
+
+        Blank lines, lines that start with ``#`` and lines without ``=`` are
+        skipped, and what follows a ``#`` in a line is dropped. A line is
+        split at its first ``=``; the value goes through
+        ``ast.literal_eval`` and stays a string when that fails.
 
         Args:
-            in_file (Path): Path to the ``.pms`` configuration
-                file.
+            in_file (Path): Path to the ``.pms`` configuration file.
 
         Returns:
-            dict: Shallow copy of the parsed parameter dictionary.
+            dict: A shallow copy of the keys parsed so far, those of earlier
+            loads on this instance included.
 
         Raises:
-            ValueError: If in_file does not have a ``.pms``
-                extension.
-            FileNotFoundError: If in_file does not exist.
+            ValueError: If ``in_file`` does not have the ``.pms`` extension.
+            FileNotFoundError: If ``in_file`` has it and does not exist.
         """
         if not in_file.suffix == ".pms":
-            raise ValueError("Input file must have a .pms extension.")
+            raise ValueError(
+                f"{in_file} does not have the .pms extension; the "
+                "files listed under 'pms' of the 'sample' section "
+                "must have it."
+            )
         if not in_file.exists():
             raise FileNotFoundError(f"Protein file {in_file} does not exist.")
         with open(in_file, "r", encoding="utf-8") as f:

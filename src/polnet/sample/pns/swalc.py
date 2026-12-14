@@ -4,10 +4,10 @@ Defines :class:`SAWLC` (chain in free 3-D space) and
 :class:`SAWLCPoly` (chain constrained to a VTK PolyData surface),
 the core stochastic polymer models for placing cytosolic and
 membrane-bound protein complexes.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
 """
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import vtk
@@ -24,62 +24,84 @@ from ...utils.poly import (
 )
 from ...utils.utils import gen_uni_s2_sample
 
+if TYPE_CHECKING:  # annotations only
+    import numpy.typing as npt
+
 
 class SAWLC(Polymer):
-    """Self-Avoiding Worm-Like Chain polymer in free 3-D space.
+    """Self-avoiding worm-like chain polymer in free 3-D space.
 
-    Each monomer is placed at a uniformly random direction
-    (on the unit sphere) at the fixed link length from the
-    previous monomer, subject to self-avoidance and optional
-    VOI constraints.
+    The constructor places the seed monomer. Each further monomer is tried
+    at the link length from the last one, in a direction uniform on the
+    sphere and with a random rotation, and fails if it overlaps the chain
+    or, when a VOI is given, the VOI (:meth:`gen_new_monomer`). Directions
+    are drawn from ``np.random`` and rotations from ``random``.
+
+    Args:
+        l_length (float): Link length in A.
+        m_surf (vtk.vtkPolyData): Monomer reference surface; a monomer is
+            a copy of it, rotated about the origin and then translated.
+        p0 (npt.ArrayLike): ``(3,)`` position of the seed monomer in A. It
+            is converted to a float array; a float64 array is held as given.
+        id0 (int): Type id of the seed monomer.
+        code0 (str): Code of the seed monomer.
+        rot (np.ndarray | None): ``(4,)`` quaternion ``(w, x, y, z)`` of
+            the seed monomer, used as given; ``None`` draws a random one.
+
+    Raises:
+        ValueError: If the diameter of ``m_surf`` is 0 (an empty surface),
+            ``l_length`` is not positive, ``p0`` does not have 3 elements,
+            or a given ``rot`` does not have 4.
+        TypeError: If a given ``rot`` is not an ``np.ndarray``.
     """
 
     def __init__(
-        self, l_length, m_surf, p0=(0, 0, 0), id0=0, code0="", rot=None
-    ):
-        """Initialise a SAWLC chain.
-
-        Args:
-            l_length (float): Link length in Angstroms; must be > 0.
-            m_surf (vtk.vtkPolyData): Monomer reference surface.
-            p0 (array-like): Seed 3-D coordinate (default origin).
-            id0 (int): Type ID of the seed monomer (default 0).
-            code0 (str): Code string for the seed monomer
-                (default '').
-            rot (array-like, optional): External rotation
-                quaternion [w, x, y, z] for the seed monomer;
-                None for random (default).
-
-        Raises:
-            ValueError: If l_length <= 0.
-        """
-        super(SAWLC, self).__init__(m_surf)
+        self,
+        l_length: float,
+        m_surf: vtk.vtkPolyData,
+        p0: "npt.ArrayLike" = (0, 0, 0),
+        id0: int = 0,
+        code0: str = "",
+        rot: np.ndarray | None = None,
+    ) -> None:
+        super().__init__(m_surf)
         if l_length <= 0:
             raise ValueError("l_length must be > 0.")
         self.__l = l_length
         self.set_reference(p0, id0=id0, code0=code0, rot=rot)
 
-    def set_reference(self, p0=(0.0, 0.0, 0), id0=0, code0="", rot=None):
-        """Reset the chain to a new seed point.
+    def set_reference(
+        self,
+        p0: "npt.ArrayLike" = (0.0, 0.0, 0),
+        id0: int = 0,
+        code0: str = "",
+        rot: np.ndarray | None = None,
+    ) -> None:
+        """Place the seed monomer at ``p0``.
 
-        Discards any previously added monomers and initialises the
-        chain with a single monomer at p0.
+        Called by the constructor on an empty chain. The monomer is
+        appended (:meth:`Polymer.add_monomer`): monomers already in the
+        chain are kept, and the chain length grows by the distance from
+        the previous last monomer.
 
         Args:
-            p0 (array-like): Seed 3-D coordinate (default origin).
-            id0 (int): Type ID for the seed monomer (default 0).
-            code0 (str): Code string for the seed monomer
-                (default '').
-            rot (array-like, optional): Rotation quaternion
-                [w, x, y, z]; None for random (default).
+            p0 (npt.ArrayLike): ``(3,)`` position of the monomer in A. It
+                is converted to a float array; a float64 array is held as
+                given.
+            id0 (int): Type id of the monomer.
+            code0 (str): Code of the monomer.
+            rot (np.ndarray | None): ``(4,)`` quaternion ``(w, x, y, z)``,
+                used as given; ``None`` draws one.
 
         Raises:
-            ValueError: If p0 does not have exactly 3 elements, or
-                rot does not have exactly 4 elements.
+            ValueError: If ``p0`` does not have 3 elements, or a given
+                ``rot`` does not have 4.
+            TypeError: If a given ``rot`` is not an ``np.ndarray``.
         """
         if not hasattr(p0, "__len__") or len(p0) != 3:
             raise ValueError("p0 must have exactly 3 elements.")
-        self._p = np.asarray(p0)
+        p0 = np.asarray(p0, dtype=float)
+        self._p = p0
         hold_monomer = Monomer(self._m_surf, self._m_diam)
         if rot is None:
             hold_q = gen_rand_unit_quaternion()
@@ -100,34 +122,52 @@ class SAWLC(Polymer):
 
     def gen_new_monomer(
         self,
-        over_tolerance=0,
-        voi=None,
-        v_size=1,
-        fix_dst=None,
-        ext_surf=None,
-        rot=None,
-    ):
-        """Try to place the next monomer in free 3-D space.
+        over_tolerance: float = 0,
+        voi: np.ndarray | None = None,
+        v_size: float = 1,
+        fix_dst: float | None = None,
+        ext_surf: vtk.vtkPolyData | None = None,
+        rot: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, Monomer] | None:
+        """Try one position for the next monomer; the chain is unchanged.
 
-        Samples a random point within a hollow shell around the
-        current polymer tail and applies a random rotation.
+        The candidate sits at the link length from the tail (the last
+        monomer), in a direction drawn uniformly on the sphere. It fails
+        the chain test when more than ``over_tolerance`` of the vertices
+        of a chain monomer lie inside it, and the VOI test, run only when
+        ``voi`` is given and the chain test passed, when more than
+        ``over_tolerance`` of its vertices lie outside the ``voi`` array
+        or on voxels that are not free.
 
         Args:
-            over_tolerance (float): Allowed overlap fraction
-                (default 0).
-            voi (numpy.ndarray, optional): Boolean VOI mask;
-                None disables the VOI check (default).
-            v_size (float): VOI voxel size in Angstroms
-                (default 1).
-            fix_dst (float, optional): Override the link length.
-            ext_surf (vtk.vtkPolyData, optional): Alternative
-                monomer surface.
-            rot (array-like, optional): External rotation
-                quaternion [w, x, y, z].
+            over_tolerance (float): Overlap tolerance of both tests, a
+                fraction of a monomer's surface vertices. It is not
+                range-checked here.
+            voi (np.ndarray | None): ``(X, Y, Z)`` bool VOI, ``True`` where
+                free; ``None`` skips the VOI test.
+            v_size (float): Voxel size of ``voi`` in A.
+            fix_dst (float | None): Link length of this attempt in A;
+                ``None`` takes the ``l_length`` of the chain.
+            ext_surf (vtk.vtkPolyData | None): Surface of this monomer in
+                place of the reference one; the monomer keeps the diameter
+                of the reference surface.
+            rot (np.ndarray | None): ``(4,)`` quaternion ``(w, x, y, z)``
+                of the monomer, used as given; ``None`` draws one.
 
         Returns:
-            tuple | None: A 4-tuple (r, t, q, monomer) on success,
-                or None if placement failed.
+            tuple[np.ndarray, np.ndarray, np.ndarray, Monomer] | None:
+            ``(r, t, q, monomer)``, the arguments of
+            :meth:`Polymer.add_monomer`: the ``(3,)`` position, the
+            ``(3,)`` step from the tail, the quaternion and the placed
+            :class:`Monomer`. ``None`` if the candidate failed a test.
+
+        Raises:
+            TypeError: If ``ext_surf`` is given and is not a
+                ``vtk.vtkPolyData``; or, for a candidate that passed the
+                chain test, if ``voi`` is given and is not an
+                ``np.ndarray`` of bool.
+            ValueError: For a candidate that passed the chain test, if
+                ``voi`` is given and ``v_size`` is not positive.
         """
 
         if fix_dst is None:
@@ -151,7 +191,7 @@ class SAWLC(Polymer):
 
         if self.overlap_polymer(hold_m, over_tolerance=over_tolerance):
             return None
-        elif voi is not None:
+        if voi is not None:
             if hold_m.overlap_voi(voi, v_size, over_tolerance=over_tolerance):
                 return None
 
@@ -159,35 +199,48 @@ class SAWLC(Polymer):
 
 
 class SAWLCPoly(Polymer):
-    """SAWLC polymer constrained to a vtkPolyData surface.
+    """SAWLC polymer whose monomers sit on the vertices of a surface mesh.
 
-    Each monomer is placed on the membrane surface by sampling
-    within a hollow sphere around the previous monomer's position,
-    then snapping to the nearest surface point.
+    The constructor places the seed monomer on the mesh vertex nearest to
+    ``p0``. Each further monomer is tried on a vertex drawn at random in
+    the spherical shell around the last one (mean radius the link length,
+    thickness 2 in coordinate units). Unless a rotation is given, the
+    ``+z`` axis of a monomer points along the normal of its vertex, with a
+    random spin about it. The draws come from ``np.random``.
+
+    Args:
+        poly (vtk.vtkPolyData): The surface mesh, with point normals.
+        l_length (float): Link length in A.
+        m_surf (vtk.vtkPolyData): Monomer reference surface; a monomer is
+            a copy of it, rotated about the origin and then translated.
+        p0 (Sequence[float]): ``(3,)`` requested position of the seed
+            monomer, which goes on the nearest vertex of ``poly``.
+        id0 (int): Type id of the seed monomer.
+        code (str): Code of the seed monomer.
+        rot (np.ndarray | None): ``(4,)`` quaternion ``(w, x, y, z)`` of
+            the seed monomer, used as given; ``None`` orients the monomer
+            by the normal.
+
+    Raises:
+        ValueError: If the diameter of ``m_surf`` is 0 (an empty surface),
+            ``l_length`` is not positive, ``p0`` does not have 3 elements,
+            or a given ``rot`` does not have 4.
+        TypeError: If ``poly`` is not a ``vtk.vtkPolyData``, or a given
+            ``rot`` is not an ``np.ndarray``.
+        AttributeError: If ``poly`` has no point normals.
     """
 
     def __init__(
-        self, poly, l_length, m_surf, p0=(0, 0, 0), id0=0, code="", rot=None
-    ):
-        """Initialise a surface-constrained SAWLC chain.
-
-        Args:
-            poly (vtk.vtkPolyData): Reference membrane surface.
-            l_length (float): Link length in Angstroms; must be > 0.
-            m_surf (vtk.vtkPolyData): Monomer reference surface.
-            p0 (array-like): Seed 3-D coordinate (default origin).
-            id0 (int): Type ID for the seed monomer (default 0).
-            code (str): Code string for the seed monomer
-                (default '').
-            rot (array-like, optional): External rotation
-                quaternion [w, x, y, z]; None for random
-                (default).
-
-        Raises:
-            TypeError: If poly is not a vtkPolyData.
-            ValueError: If l_length <= 0.
-        """
-        super(SAWLCPoly, self).__init__(m_surf)
+        self,
+        poly: vtk.vtkPolyData,
+        l_length: float,
+        m_surf: vtk.vtkPolyData,
+        p0: Sequence[float] = (0, 0, 0),
+        id0: int = 0,
+        code: str = "",
+        rot: np.ndarray | None = None,
+    ) -> None:
+        super().__init__(m_surf)
         if not isinstance(poly, vtk.vtkPolyData):
             raise TypeError("poly must be a vtkPolyData.")
         if l_length <= 0:
@@ -196,26 +249,32 @@ class SAWLCPoly(Polymer):
         self.__poly = poly
         self.set_reference(p0, id0=id0, code0=code, rot=rot)
 
-    def set_reference(self, p0=(0.0, 0.0, 0), id0=0, code0="", rot=None):
-        """Reset the surface chain to a new seed point.
+    def set_reference(
+        self,
+        p0: Sequence[float] = (0.0, 0.0, 0),
+        id0: int = 0,
+        code0: str = "",
+        rot: np.ndarray | None = None,
+    ) -> None:
+        """Place the seed monomer on the mesh vertex nearest to ``p0``.
 
-        The seed is snapped to the nearest point on the membrane
-        surface; the monomer orientation is aligned with the local
-        surface normal.
+        Unless ``rot`` is given, the ``+z`` axis of the monomer points
+        along the normal of that vertex, with a random spin about it.
+        Called by the constructor on an empty chain; the monomer is
+        appended, so monomers already in the chain are kept.
 
         Args:
-            p0 (array-like): Requested seed coordinate; snapped to
-                the surface.
-            id0 (int): Type ID for the seed monomer (default 0).
-            code0 (str): Code string for the seed monomer
-                (default '').
-            rot (array-like, optional): External rotation
-                quaternion [w, x, y, z]; None uses the surface
-                normal (default).
+            p0 (Sequence[float]): ``(3,)`` requested position.
+            id0 (int): Type id of the monomer.
+            code0 (str): Code of the monomer.
+            rot (np.ndarray | None): ``(4,)`` quaternion ``(w, x, y, z)``,
+                used as given; ``None`` orients the monomer by the normal.
 
         Raises:
-            ValueError: If p0 does not have exactly 3 elements, or
-                rot does not have exactly 4 elements.
+            ValueError: If ``p0`` does not have 3 elements, or a given
+                ``rot`` does not have 4.
+            TypeError: If a given ``rot`` is not an ``np.ndarray``.
+            AttributeError: If the mesh has no point normals.
         """
         if not hasattr(p0, "__len__") or len(p0) != 3:
             raise ValueError("p0 must have exactly 3 elements.")
@@ -240,35 +299,58 @@ class SAWLCPoly(Polymer):
 
     def gen_new_monomer(
         self,
-        over_tolerance=0,
-        voi=None,
-        v_size=1,
-        fix_dst=None,
-        ext_surf=None,
-        rot=None,
-    ):
-        """Try to place the next surface-constrained monomer.
+        over_tolerance: float = 0,
+        voi: np.ndarray | None = None,
+        v_size: float = 1,
+        fix_dst: float | None = None,
+        ext_surf: vtk.vtkPolyData | None = None,
+        rot: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, Monomer] | None:
+        """Try one mesh vertex for the next monomer; the chain is unchanged.
 
-        Samples a point on the membrane within a hollow shell
-        around the current tail and orients the monomer along the
-        local normal.
+        The mesh vertices within the link length plus 1 of the tail (the
+        last monomer) are drawn with replacement, as many times as there
+        are, and the first one farther than the link length minus 1 is the
+        candidate; its ``+z`` axis points along the normal of the vertex,
+        with a random spin, unless ``rot`` is given. It fails the chain
+        test when more than ``over_tolerance`` of the vertices of a chain
+        monomer lie inside it, and the VOI test, run only when ``voi`` is
+        given and the chain test passed, when more than ``over_tolerance``
+        of its vertices lie outside the ``voi`` array or on voxels that
+        are not free.
 
         Args:
-            over_tolerance (float): Allowed overlap fraction
-                (default 0).
-            voi (numpy.ndarray, optional): Boolean VOI mask;
-                None disables the VOI check (default).
-            v_size (float): VOI voxel size in Angstroms
-                (default 1).
-            fix_dst (float, optional): Override the link length.
-            ext_surf (vtk.vtkPolyData, optional): Alternative
-                monomer surface.
-            rot (array-like, optional): External rotation
-                quaternion [w, x, y, z].
+            over_tolerance (float): Overlap tolerance of both tests, a
+                fraction of a monomer's surface vertices. It is not
+                range-checked here.
+            voi (np.ndarray | None): ``(X, Y, Z)`` bool VOI, ``True`` where
+                free; ``None`` skips the VOI test.
+            v_size (float): Voxel size of ``voi`` in A.
+            fix_dst (float | None): Link length of this attempt in A;
+                ``None`` takes the ``l_length`` of the chain.
+            ext_surf (vtk.vtkPolyData | None): Surface of this monomer in
+                place of the reference one; the monomer keeps the diameter
+                of the reference surface.
+            rot (np.ndarray | None): ``(4,)`` quaternion ``(w, x, y, z)``
+                of the monomer, used as given; ``None`` orients the
+                monomer by the normal.
 
         Returns:
-            tuple | None: A 4-tuple (r, t, q, monomer) on success,
-                or None if placement failed.
+            tuple[np.ndarray, np.ndarray, np.ndarray, Monomer] | None:
+            ``(r, t, q, monomer)``, the arguments of
+            :meth:`Polymer.add_monomer`: the ``(3,)`` position, the
+            ``(3,)`` step from the tail, the quaternion and the placed
+            :class:`Monomer`. ``None`` if no draw fell in the shell or the
+            candidate failed a test.
+
+        Raises:
+            ValueError: If ``fix_dst`` is given and is not positive; or,
+                for a candidate that passed the chain test, if ``voi`` is
+                given and ``v_size`` is not positive.
+            TypeError: For a drawn vertex, if ``ext_surf`` is given and is
+                not a ``vtk.vtkPolyData``; or, for a candidate that passed
+                the chain test, if ``voi`` is given and is not an
+                ``np.ndarray`` of bool.
         """
 
         if fix_dst is None:
@@ -296,7 +378,7 @@ class SAWLCPoly(Polymer):
 
         if self.overlap_polymer(hold_m, over_tolerance=over_tolerance):
             return None
-        elif voi is not None:
+        if voi is not None:
             if hold_m.overlap_voi(voi, v_size, over_tolerance=over_tolerance):
                 return None
 

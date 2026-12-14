@@ -4,14 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "polnet"
-version = "1.1.2"
+version = "2.0.0"
 description = "Python package for generating synthetic datasets of the cellular context for Cryo-Electron Tomography."
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
 authors = [
-    {name = "Antonio Martinez-Sanchez", email = "an.martinez.s.sw@gmail.com"},
-    {name = "Juan Diego Gallego Nicolas", email = "jdiego.gallego@um.es"}
+    {name = "Antonio Martinez-Sanchez"},
+    {name = "Juan Diego Gallego Nicolás"},
+    {name = "Francisco Aguilar-Martinez"},
+]
+maintainers = [
+    {name = "Antonio Martinez-Sanchez", email = "anmartinezs@um.es"},
 ]
 keywords = ["cryo-electron tomography", "synthetic data"]
 classifiers = [
@@ -35,27 +39,30 @@ dependencies = [
     "PyYAML>=6.0",
     "torch>=2.0",
     "nibabel>=5.0",
+    "pyarrow>=25",
+    "gemmi>=0.7",
 ]
 
 [project.optional-dependencies]
-gui = [
-    "jupyter>=1.0.0",
-    "ipyfilechooser>=0.6.0",
-    "ipywidgets>=8.0",
-    "tqdm>=4.0",
-    "wget>=3.2",
-]
 dev = [
-    "black>=24.0",
+    # One calendar year of black: its stable style changes every January.
+    "black>=26,<27",
     "pylint>=3.0",
+    "mypy>=1.10",
     "pre-commit>=3.0",
+    "pytest>=8",
+    "pytest-cov>=5",
+    "pytest-xdist>=3",
 ]
 docs = [
     "sphinx>=7.0",
     "sphinx-rtd-theme>=2.0",
-    "sphinx-autodoc-typehints>=2.0",
 ]
-all = ["polnet[gui,dev,docs]"]
+# GPU backend of the lipid packing and of its distance field: the default
+# (MB_LIPID_PACKING_BACKEND = auto) uses it when installed and a CUDA device
+# answers, the CPU otherwise; imported lazily, the CPU backend needs nothing of it.
+gpu = ["warp-lang>=1.18,<2"]
+all = ["polnet[dev,docs]"]
 
 [project.scripts]
 polnet = "polnet.cli:app"
@@ -66,30 +73,99 @@ Repository = "https://github.com/anmartinezs/polnet"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The MIT licence text of the vendored Curvatubes code travels with it:
+# without this line neither the sdist nor the wheel holds the file.
+[tool.setuptools.package-data]
+"external.cvtub" = ["LICENSE"]
+
+# extend-exclude, not exclude: `exclude` replaces black's defaults and
+# switches off its reading of .gitignore, so `black .` walks .venv.
+# scripts/ and tools/ are not part of the repository: a clone may keep
+# local scripts there, and black leaves them alone.
 [tool.black]
 line-length = 79
 target-version = ["py310"]
-exclude = '''
-/(
-    \.git
-  | \.idea
-  | docs
+extend-exclude = '''
+^/(
+    docs
   | data
+  | src/external
+  | scripts
+  | tools
 )/
 '''
+
+[tool.pylint.main]
+extension-pkg-allow-list = ["vtk", "gemmi"]
+ignore-paths = ["data", "docs", "src/external"]
 
 [tool.pylint.format]
 max-line-length = 79
 
-[tool.pylint."messages control"]
-disable = []
-
-[tool.pylint.main]
-extension-pkg-allow-list = ["vtk"]
-
-[tool.pylint.master]
-ignore-paths = ["data", "docs"]
-
 [tool.pylint.typecheck]
-ignored-modules = ["vtk"]
+ignored-modules = ["vtk", "gemmi"]
 ignored-classes = ["vtk"]
+
+[tool.pylint."messages control"]
+disable = [
+    # Design metrics: they measure the size of functions and classes.
+    "too-many-locals",
+    "too-many-arguments",
+    "too-many-positional-arguments",
+    "too-many-instance-attributes",
+    "too-many-branches",
+    "too-many-statements",
+    "too-few-public-methods",
+    "too-many-boolean-expressions",
+    "too-many-nested-blocks",
+    "too-many-lines",
+    # Names and module structure.
+    "invalid-name",
+    "duplicate-code",
+    "cyclic-import",
+    "import-outside-toplevel",
+    # False positives (not-callable: torch and Warp objects), and a
+    # rewrite that is unsafe in numeric code (unnecessary-negation:
+    # `not a < b` and `a >= b` differ when a value is NaN).
+    "not-callable",
+    "unnecessary-negation",
+]
+
+# A safety net, not a gate: not strict, and nothing runs it for you.
+# python_version is the interpreter of the development environment, not
+# the requires-python floor: the numpy stubs installed there need 3.12,
+# and read as 3.10 they give false call-overload errors.
+# ignore_missing_imports silences vtk and scipy, which ship no stubs.
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Default run: the fast set, in parallel (pytest-xdist, in the dev extra).
+#   pytest                         fast set (everything not marked slow)
+#   pytest -m slow                 the slow set only
+#   pytest -m "slow or not slow"   everything
+#   pytest -n 0 ...                serial (no xdist workers)
+# There is no CI: the slow set runs by hand, before a change to the
+# packing, the tiling or the render is merged (README, "Tests"). The fast
+# set always holds the core of the lipid engine (packing invariants,
+# determinism, placement and field); the slow set the costly cases of
+# those checks, the tiling's end-to-end runs and the expensive tests
+# outside the core.
+# loadscope keeps a module (or class) on one worker, so module- and
+# class-scoped fixtures are built once. Eight workers, not "auto": most
+# of the suite places lipids or renders on the one GPU, which more
+# workers only fight over (24 workers on a 24-thread host with one
+# 32 GiB GPU: twice as slow, and CUDA out-of-memory errors).
+# tests/conftest.py gives each worker its share of the cores
+# (OMP_NUM_THREADS and its OpenBLAS and MKL equivalents = cores / workers):
+# without it the workers start eight times the cores in threads
+# (48-thread host: 15 min 29 s without, 2 min 53 s with, 2026-11-23).
+# Install the gpu extra as well as dev: without warp-lang the lipid
+# packing runs on the CPU and the fast set takes 18 min 48 s
+# instead of 2 min 53 s (same host).
+addopts = "-v -m 'not slow' -n 8 --dist loadscope"
+markers = [
+    "slow: on-demand set (no CI; run by hand with -m slow before merging changes to packing, tiling or render): the costly cases of core checks the default run also makes (smaller, or on the GPU backend), the tiling's end-to-end runs, and tests outside the core that cost 10 s or more of a default run (whose workers share the GPU)",
+]

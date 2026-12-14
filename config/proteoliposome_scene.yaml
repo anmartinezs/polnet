@@ -1,0 +1,53 @@
+# Proteoliposome scene: an atomistic POPC vesicle (r = 200 A) carrying three
+# membrane proteins (4pe5, 5wek, 5tqq), with actin, microtubules and three
+# cytosolic proteins; rendered at 5 A with a simulated tilt series and its
+# reconstruction. The lipids the membrane proteins displace are removed, and
+# the membrane label yields to the proteins inside the bilayer. The same
+# configuration with the lipid packing off is
+# config/proteoliposome_scene_unpacked.yaml; with the same seed its filaments
+# and proteins differ too, because the random stream that places them changes.
+metadata:
+    version: "1.0"
+    date: "2026-10-08"
+folders:
+    root: null
+    input: "data"
+    output: "results/proteoliposome_scene"
+global:
+    ntomos: 1
+    seed: 42
+sample:
+    voi_shape: [140, 140, 80]         # voxels at v_size (1400 x 1400 x 800 A)
+                                      # The vesicle's centre is fixed in A (MB_CENTER_A in
+                                      # in_mbs/vesicle_r200.mbs): if this size
+                                      # changes, the centre must change too.
+    voi_offset: [4, 4, 4]
+    v_size: 10.0
+    membranes:
+        - "in_mbs/vesicle_r200.mbs"
+    filaments:
+        - "in_flms/actin_short.flms"
+        - "in_flms/mt_short.flms"
+    pns:
+        - "in_pns/4v4r.pns"
+        - "in_pns/3j9i.pns"
+        - "in_pns/1bxn.pns"
+    pms:
+        - "in_pms/mb_4pe5.pms"
+        - "in_pms/mb_5wek.pms"
+        - "in_pms/mb_5tqq.pms"
+render:
+    v_size: 5.0
+    outputs: [density, labels, instances, mics, rec]
+    density_model: scattering
+    resolution_A: 10.0
+    gaussian_sigma_factor: 0.225
+    ice_density_g_cm3: 0.93
+    ice_texture_amplitude: 0.0
+    ice_texture_length_A: 3.0
+    label_occupancy: 0.5
+    band_occupancy: core
+    band_core_A: 15.0
+    device: "auto"                # every visible CUDA device, or the CPU without one
+    tile_budget_gb: 4.0
+    tem: "in_tem/default.tem"

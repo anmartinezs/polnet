@@ -1,7 +1,0 @@
-MMER_ID = pdb_7n4y
-MMER_SVOL =/templates/mrcs_10A/7n4y.mrc
-MMER_ISO = 0.1
-PMER_L = 1.2
-PMER_L_MAX = 300
-PMER_OCC = (0.27, 0.36)
-PMER_OVER_TOL = 0.00

@@ -1,34 +1,46 @@
-"""I/O helper functions for MRC, VTP, and CSV formats.
+"""MRC, VTK and tab-separated table I/O helpers.
 
-Wraps mrcfile, VTK, and pandas to provide a unified read/write
-interface for volumetric and mesh data used by Polnet.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
+Reads and writes MRC volumes (:func:`load_mrc`, :func:`write_mrc`,
+:func:`read_mrc_v_size`), VTK poly and image data (:func:`save_vtp`,
+:func:`load_poly`, :func:`save_vti`) and tab-separated tables
+(:func:`load_csv_into_tomo_tables`, :func:`write_table`).
 """
 
 import csv
+from typing import TYPE_CHECKING, Any
 
 import mrcfile
 import numpy as np
 import pandas as pd
 import vtk
-from vtkmodules.util.numpy_support import numpy_to_vtk
+
+if TYPE_CHECKING:  # annotations only
+    import os
 
 
-def load_mrc(fname, mmap=False, no_saxes=True):
+def load_mrc(
+    fname: "str | os.PathLike", mmap: bool = False, no_saxes: bool = True
+) -> np.ndarray:
     """Load an MRC tomogram file into a numpy array.
 
     Args:
-        fname (str | Path): Path to the input MRC file.
-        mmap (bool): If True, data are read as a memory-mapped
-            array (default False).
-        no_saxes (bool): If True (default), swaps axes 0 and 2
-            to cancel the X/Y swap introduced by mrcfile.
+        fname (str | os.PathLike): Path to the input MRC file.
+        mmap (bool): If True, the file is opened with
+            ``mrcfile.mmap`` instead of ``mrcfile.open`` (default
+            False). The data are copied to memory either way.
+        no_saxes (bool): If True (default), swaps axes 0 and 2,
+            so the array is indexed ``(x, y, z)`` instead of
+            mrcfile's ``(z, y, x)``.
 
     Returns:
-        numpy.ndarray: The tomogram data; a memmap if mmap is
-            True.
+        np.ndarray: An in-memory copy of the tomogram data (of
+        class ``np.memmap`` when mmap is True).
+
+    Raises:
+        FileNotFoundError: If the file does not exist.
+        AttributeError: If mrcfile cannot read the data of the file,
+            as for a file that is not MRC: opened in permissive mode,
+            it leaves its ``data`` as None.
     """
     if mmap:
         with mrcfile.mmap(str(fname), permissive=True, mode="r") as mrc:
@@ -41,18 +53,32 @@ def load_mrc(fname, mmap=False, no_saxes=True):
     return data
 
 
-def write_mrc(tomo, fname, v_size=1, dtype=None, no_saxes=True):
+def write_mrc(
+    tomo: np.ndarray,
+    fname: "str | os.PathLike",
+    v_size: float = 1,
+    dtype: np.dtype | type | str | None = None,
+    no_saxes: bool = True,
+) -> None:
     """Save a 3-D array as an MRC file.
 
     Args:
-        tomo (numpy.ndarray): The 3-D tomogram to save.
-        fname (str | Path): Output file path.
-        v_size (float): Isotropic voxel size in Angstroms
-            (default 1).
-        dtype: Data type to cast to before saving; None (default)
-            preserves the input dtype.
+        tomo (np.ndarray): The 3-D tomogram to save; not modified.
+        fname (str | os.PathLike): Output file path; a file already there
+            is overwritten.
+        v_size (float): Isotropic voxel size in A (default 1).
+        dtype (np.dtype | str | None): Data type to cast to before
+            saving, as NumPy takes it (a scalar class such as
+            ``np.float32`` too); None (default) preserves the input dtype.
         no_saxes (bool): If True (default), swaps axes 0 and 2
-            before writing to cancel the X/Y swap.
+            before writing, so an ``(x, y, z)`` array is stored in
+            mrcfile's ``(z, y, x)`` order.
+
+    Raises:
+        ValueError: If the data type written (``dtype``, or that of
+            ``tomo`` when it is None) has no MRC mode in mrcfile:
+            float64, int32, int64 and bool are among those.
+        FileNotFoundError: If the folder of ``fname`` does not exist.
     """
     with mrcfile.new(str(fname), overwrite=True) as mrc:
         if dtype is None:
@@ -70,64 +96,77 @@ def write_mrc(tomo, fname, v_size=1, dtype=None, no_saxes=True):
         mrc.set_volume()
 
 
-def read_mrc_v_size(fname):
+def read_mrc_v_size(
+    fname: "str | os.PathLike",
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Read the voxel size from the header of an MRC file.
 
     Args:
-        fname (str | Path): Path to the MRC file.
+        fname (str | os.PathLike): Path to the MRC file.
 
     Returns:
-        tuple[float, float, float]: Voxel size in Angstroms as
-            (x, y, z).
+        tuple[np.ndarray, np.ndarray, np.ndarray]: Voxel size in A as
+        ``(x, y, z)``, each a 0-d float32 array, as mrcfile gives them.
+
+    Raises:
+        FileNotFoundError: If the file does not exist.
+        ValueError: If mrcfile does not take the file for a valid MRC
+            one; it is opened in strict mode here, not in the
+            permissive mode of :func:`load_mrc`.
     """
     with mrcfile.mmap(str(fname)) as mrc:
         return (mrc.voxel_size["x"], mrc.voxel_size["y"], mrc.voxel_size["z"])
 
 
-def save_vtp(poly, fname):
+def save_vtp(poly: vtk.vtkPolyData, fname: "str | os.PathLike") -> None:
     """Store a vtkPolyData object to a .vtp file.
 
     Args:
         poly (vtk.vtkPolyData): The polygon dataset to store.
-        fname (str | Path): Output file path.
+        fname (str | os.PathLike): Output file path.
 
     Raises:
-        IOError: If the VTK writer reports a failure.
+        OSError: If the VTK writer reports a failure, as it does when
+            the folder of ``fname`` does not exist.
     """
 
     writer = vtk.vtkXMLPolyDataWriter()
     writer.SetFileName(str(fname))
     writer.SetInputData(poly)
     if writer.Write() != 1:
-        raise IOError
+        raise OSError(f"the VTK writer cannot write the file {fname}")
 
 
-def save_vti(image, fname):
+def save_vti(image: vtk.vtkImageData, fname: "str | os.PathLike") -> None:
     """Store a vtkImageData object to a .vti file.
 
     Args:
         image (vtk.vtkImageData): The image dataset to store.
-        fname (str | Path): Output file path.
+        fname (str | os.PathLike): Output file path.
 
     Raises:
-        IOError: If the VTK writer reports a failure.
+        OSError: If the VTK writer reports a failure, as it does when
+            the folder of ``fname`` does not exist.
     """
 
     writer = vtk.vtkXMLImageDataWriter()
     writer.SetFileName(str(fname))
     writer.SetInputData(image)
     if writer.Write() != 1:
-        raise IOError
+        raise OSError(f"the VTK writer cannot write the file {fname}")
 
 
-def load_poly(fname):
+def load_poly(fname: "str | os.PathLike") -> vtk.vtkPolyData:
     """Load a vtkPolyData object from a .vtp file.
 
     Args:
-        fname (str | Path): Path to the input .vtp file.
+        fname (str | os.PathLike): Path to the input .vtp file.
 
     Returns:
-        vtk.vtkPolyData: The loaded polygon dataset.
+        vtk.vtkPolyData: The loaded polygon dataset. A file that is
+        missing or cannot be parsed gives an empty one (no points, no
+        cells): VTK reports the error on its own output and nothing is
+        raised here.
     """
 
     reader = vtk.vtkXMLPolyDataReader()
@@ -137,17 +176,25 @@ def load_poly(fname):
     return reader.GetOutput()
 
 
-def load_csv_into_tomo_tables(in_csv_file):
+def load_csv_into_tomo_tables(
+    in_csv_file: "str | os.PathLike",
+) -> dict[str, dict[str, list[Any]]]:
     """Load a per-particle CSV file and organise rows by tomogram.
 
     Args:
-        in_csv_file (str | Path): Path to the tab-separated CSV
-            with columns: Density Micrographs, PolyData, Tomo3D,
-            Type, Label, Code, Polymer, X, Y, Z, Q1, Q2, Q3, Q4.
+        in_csv_file (str | os.PathLike): Path to the tab-separated CSV. Its
+            first line is read as a header and discarded: the columns
+            are named by position, Density Micrographs, PolyData,
+            Tomo3D, Type, Label, Code, Polymer, X, Y, Z, Q1, Q2, Q3, Q4.
 
     Returns:
-        dict: Nested dictionary keyed by Tomo3D path.  Each value
-            is a dict mapping column names to lists of row values.
+        dict[str, dict[str, list[Any]]]: Nested dictionary keyed by
+        Tomo3D path. Each value is a dict mapping the 14 column names to lists
+        of the values of that tomogram's rows, in file order. Empty for
+        a file with no rows.
+
+    Raises:
+        FileNotFoundError: If the file does not exist.
     """
     tables_df = pd.read_csv(
         in_csv_file,
@@ -171,11 +218,11 @@ def load_csv_into_tomo_tables(in_csv_file):
         header=0,
     )
     den_tomos = set(tables_df["Tomo3D"].tolist())
-    tables_dic = dict().fromkeys(den_tomos)
+    tables_dic = dict.fromkeys(den_tomos)
     for key in tables_dic:
-        tables_dic[key] = dict().fromkeys(tables_df.columns.tolist())
+        tables_dic[key] = dict.fromkeys(tables_df.columns.tolist())
         for kkey in tables_dic[key]:
-            tables_dic[key][kkey] = list()
+            tables_dic[key][kkey] = []
     for row in tables_df.iterrows():
         key = row[1]["Tomo3D"]
         for item, value in row[1].items():
@@ -183,13 +230,25 @@ def load_csv_into_tomo_tables(in_csv_file):
     return tables_dic
 
 
-def write_table(table, out_file):
+def write_table(
+    table: dict[str, list[Any]], out_file: "str | os.PathLike"
+) -> None:
     """Write a column-oriented table dictionary to a TSV file.
 
+    A header line with the column names is followed by one line per
+    row. The number of rows is the length of the first column: longer
+    columns are cut to it.
+
     Args:
-        table (dict): Mapping from column names to lists of row
-            values.
-        out_file (str | Path): Output file path.
+        table (dict[str, list[Any]]): Mapping from column names to
+            lists of row values.
+        out_file (str | os.PathLike): Output file path; a file already
+            there is overwritten.
+
+    Raises:
+        IndexError: If table has no columns, or a column is shorter
+            than the first one. The file is created before either is
+            found out.
     """
     with open(out_file, "w", newline="", encoding="utf-8") as csv_file:
         fieldnames = list(table.keys())
@@ -198,33 +257,7 @@ def write_table(table, out_file):
         )
         writer.writeheader()
         for row in range(len(table[fieldnames[0]])):
-            dic_row = dict().fromkeys(fieldnames)
+            dic_row = dict.fromkeys(fieldnames)
             for key in fieldnames:
                 dic_row[key] = table[key][row]
             writer.writerow(dic_row)
-
-
-def numpy_to_vti(tomo: np.ndarray, dtype=vtk.VTK_FLOAT) -> vtk.vtkImageData:
-    """Convert a 3-D numpy array to a vtkImageData object.
-
-    Args:
-        tomo (numpy.ndarray): Input 3-D array.
-        dtype (int): VTK scalar type constant
-            (default vtk.VTK_FLOAT).
-
-    Returns:
-        vtk.vtkImageData: The resulting VTK image object.
-
-    Raises:
-        TypeError: If tomo is not a 3-D array.
-    """
-    if tomo.ndim != 3:
-        raise TypeError("tomo must be a 3-D numpy array.")
-
-    vtk_data = numpy_to_vtk(
-        num_array=tomo.flatten(), deep=True, array_type=dtype
-    )
-    img = vtk.vtkImageData()
-    img.GetPointData().SetScalars(vtk_data)
-    img.SetDimensions(tomo.shape[0], tomo.shape[1], tomo.shape[2])
-    return img

@@ -2,17 +2,14 @@
 
 Defines :class:`Polymer`, the abstract base class for all linear
 chain models (helical fibers, SAWLC chains).  Subclasses implement
-:meth:`set_reference` and :meth:`gen_new_monomer` to drive chain
-growth.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
+:meth:`set_reference` and :meth:`gen_new_monomer` to drive chain growth.
 """
 
 from abc import (
     ABC,
     abstractmethod,
 )
+from collections.abc import Sequence
 
 import numpy as np
 import vtk
@@ -32,221 +29,251 @@ from ...utils.utils import (
 
 
 class Polymer(ABC):
-    """Abstract class for modeling a Polymer (a sequence of monomers).
+    """Abstract chain of monomers placed one after another.
 
-    Subclasses must implement :meth:`set_reference` and :meth:`gen_new_monomer`.
+    A subclass implements :meth:`set_reference` and
+    :meth:`gen_new_monomer`, with the parameters its model needs, and
+    appends each placed monomer with :meth:`add_monomer`.
 
-    Protected attributes (available to subclasses via ``self._name``):
-        _m_surf:   monomer reference surface (vtkPolyData).
-        _m_diam:   monomer diameter derived from the reference surface.
-        _m:        list of placed Monomer instances.
-        _p:        starting point set by ``set_reference`` (ndarray or None).
-        _t:        list of tangent vectors, one per monomer.
-        _r:        list of centre-of-mass position vectors, one per monomer.
-        _q:        list of rotation quaternions (w,x,y,z), one per monomer.
-        _t_length: total length of the polymer (float).
-        _ids:      list of integer IDs, one per monomer.
-        _codes:    list of code strings, one per monomer.
+    :attr:`vol` sums ``Monomer.vol`` over the chain; ``MTPolymer`` overrides
+    it with a volume of its own. Reading
+    :attr:`vtp` builds a new merged surface each time and labels every
+    monomer's own surface in place, with the cell array
+    ``GTRUTH_VTP_LBLS`` holding the monomer's ID. :attr:`tail_point` and
+    :meth:`get_skel` raise ``IndexError`` on an empty chain.
+
+    Args:
+        m_surf (vtk.vtkPolyData): Reference surface of the monomer, held
+            as given (not copied).
+        id0 (int): Not used by this constructor.
+        code0 (str): Not used by this constructor.
+
+    Raises:
+        ValueError: If the diameter of ``m_surf`` (``poly_diam``) is 0,
+            as for a surface with fewer than two points.
+
+    Attributes:
+        _m_surf (vtk.vtkPolyData): The reference surface, ``m_surf``.
+        _m_diam (float): Its diameter, ``poly_diam(m_surf)``: twice the
+            largest distance from a vertex to the vertices' centre.
+        _m (list[Monomer]): The placed monomers, in insertion order.
+        _p (np.ndarray | None): Starting point of the chain; ``None``
+            until the ``set_reference`` of a subclass sets it.
+        _t (list[np.ndarray]): One tangent per monomer.
+        _r (list[np.ndarray]): One centre per monomer.
+        _q (list[np.ndarray]): One rotation quaternion ``(w, x, y, z)``
+            per monomer.
+        _t_length (float): Chain length, as :meth:`add_monomer`
+            accumulates it.
+        _ids (list[int]): One ID per monomer.
+        _codes (list[str]): One code per monomer.
     """
 
-    def __init__(self, m_surf, id0=0, code0=""):
-        """Initialise a Polymer from a monomer surface template.
-
-        Args:
-            m_surf (vtk.vtkPolyData): Monomer reference surface;
-                its diameter is used to initialise _m_diam.
-            id0 (int): ID for the seed monomer (default 0).
-            code0 (str): Code string for the seed monomer
-                (default '').
-
-        Raises:
-            ValueError: If the computed monomer diameter is <= 0.
-        """
+    def __init__(
+        self, m_surf: vtk.vtkPolyData, id0: int = 0, code0: str = ""
+    ) -> None:
         h_diam = poly_diam(m_surf)
         if h_diam <= 0:
             raise ValueError("Monomer diameter must be > 0.")
         self._m_surf = m_surf
         self._m_diam = h_diam
-        self._m = list()
+        self._m: list[Monomer] = []
         self._p = None
-        self._t, self._r, self._q = list(), list(), list()
+        self._t: list[np.ndarray] = []
+        self._r: list[np.ndarray] = []
+        self._q: list[np.ndarray] = []
         self._t_length = 0
-        self._ids = list()
-        self._codes = list()
+        self._ids: list[int] = []
+        self._codes: list[str] = []
 
     @property
-    def num_monomers(self):
-        """Return the number of monomers in the polymer."""
+    def num_monomers(self) -> int:
+        """Number of monomers in the chain."""
         return len(self._m)
 
     @property
-    def num_mmers(self):
-        """Alias for :attr:`num_monomers`."""
+    def num_mmers(self) -> int:
+        """Alias of :attr:`num_monomers`."""
         return self.num_monomers
 
     @property
-    def mmer_ids(self):
-        """Return the list of monomer IDs for this polymer.
-
-        Returns:
-            list[int]: Monomer ID values in insertion order.
-        """
+    def mmer_ids(self) -> list[int]:
+        """The monomers' IDs in insertion order; the list, not a copy."""
         return self._ids
 
-    def get_mmer_id(self, m_id):
-        """Return the integer ID of the monomer at position m_id.
+    def get_mmer_id(self, m_id: int) -> int:
+        """Return the ID of the monomer at a position of the chain.
 
         Args:
-            m_id (int): Zero-based position in the polymer chain.
+            m_id (int): Position in the chain, from 0; a negative value
+                counts from the end.
 
         Returns:
-            int: The monomer ID at that position.
+            int: The ``mmer_id`` given to :meth:`add_monomer` for it.
+
+        Raises:
+            IndexError: If ``m_id`` is out of range.
         """
         return self._ids[m_id]
 
-    def get_mmer_code(self, m_id):
-        """Return the code string of the monomer at position m_id.
+    def get_mmer_code(self, m_id: int) -> str:
+        """Return the code of the monomer at a position of the chain.
 
         Args:
-            m_id (int): Zero-based position in the polymer chain.
+            m_id (int): Position in the chain, from 0; a negative value
+                counts from the end.
 
         Returns:
-            str: The monomer code string.
+            str: The ``code`` given to :meth:`add_monomer` for it.
+
+        Raises:
+            IndexError: If ``m_id`` is out of range.
         """
         return self._codes[m_id]
 
     @property
-    def vol(self):
-        """Compute the total enclosed volume of all monomers.
-
-        Returns:
-            float: Sum of individual monomer volumes; 0 if the
-                polymer is empty.
-        """
+    def vol(self) -> float:
+        """Sum of the monomers' ``Monomer.vol``; 0 for an empty chain."""
         vol = 0
         if len(self._m) == 0:
             return vol
-        else:
-            for m in self._m:
-                vol += m.vol
-            return vol
+        for m in self._m:
+            vol += m.vol
+        return vol
 
-    def get_area(self, mode="sphere"):
-        """Compute the total projected area of all monomers.
-
-        Args:
-            mode (str): Approximation mode.  Currently only
-                'sphere' is supported (each monomer is treated as a
-                sphere). Defaults to 'sphere'.
+    def get_area(self) -> float:
+        """Sum of the monomers' projected areas.
 
         Returns:
-            float: Sum of monomer projected areas; 0 if empty.
+            float: Sum of ``Monomer.area`` over the chain, in the squared
+            length unit of the surfaces; 0 for an empty chain.
         """
         area = 0
         if len(self._m) == 0:
             return area
-        else:
-            for m in self._m:
-                area += m.area
-            return area
+        for m in self._m:
+            area += m.area
+        return area
 
     @property
-    def total_len(self):
-        """Return the total accumulated chain length in Angstroms."""
+    def total_len(self) -> float:
+        """Sum of the distances between consecutive centres, in A."""
         return self._t_length
 
-    def get_monomer(self, m_id):
-        """Return the Monomer at position m_id.
+    def get_monomer(self, m_id: int) -> Monomer:
+        """Return the monomer at a position of the chain.
 
         Args:
-            m_id (int): Zero-based index in [0, get_num_monomers()-1].
+            m_id (int): Position in the chain, from 0; a negative value
+                counts from the end.
 
         Returns:
-            Monomer: The monomer instance at that position.
+            Monomer: The monomer itself, not a copy.
+
+        Raises:
+            IndexError: If ``m_id`` is out of range.
         """
         return self._m[m_id]
 
     @property
-    def mmers_list(self):
-        """Return all monomers in the polymer chain.
-
-        Returns:
-            list[Monomer]: Monomers in insertion order.
-        """
+    def mmers_list(self) -> list[Monomer]:
+        """The monomers in insertion order; the list, not a copy."""
         return self._m
 
-    def get_mmer_center(self, m_id):
-        """Return the centre-of-mass coordinates of monomer m_id.
+    def get_mmer_center(self, m_id: int) -> np.ndarray:
+        """Return the centre of the monomer at a position of the chain.
 
         Args:
-            m_id (int): Zero-based monomer index.
+            m_id (int): Position in the chain, from 0; a negative value
+                counts from the end.
 
         Returns:
-            numpy.ndarray: 3-D coordinate of the monomer centre.
+            np.ndarray: The ``(3,)`` array given to :meth:`add_monomer` as
+            ``r``; the array itself, not a copy.
+
+        Raises:
+            IndexError: If ``m_id`` is out of range.
         """
         return self._r[m_id]
 
-    def get_mmer_rotation(self, m_id):
-        """Return the rotation quaternion of monomer m_id.
+    def get_mmer_tangent(self, m_id: int) -> np.ndarray:
+        """Return the stored tangent of the monomer at a position of the chain.
 
         Args:
-            m_id (int): Zero-based monomer index.
+            m_id (int): Position in the chain, from 0; a negative value
+                counts from the end.
 
         Returns:
-            numpy.ndarray: Unit quaternion [w, x, y, z].
+            np.ndarray: The ``(3,)`` array given to :meth:`add_monomer` as
+            ``t`` and not normalised there; the array itself, not a copy.
+
+        Raises:
+            IndexError: If ``m_id`` is out of range.
+        """
+        return self._t[m_id]
+
+    def get_mmer_rotation(self, m_id: int) -> np.ndarray:
+        """Return the rotation of the monomer at a position of the chain.
+
+        Args:
+            m_id (int): Position in the chain, from 0; a negative value
+                counts from the end.
+
+        Returns:
+            np.ndarray: The ``(4,)`` quaternion ``(w, x, y, z)`` given to
+            :meth:`add_monomer` as ``q``; the array itself, not a copy.
+
+        Raises:
+            IndexError: If ``m_id`` is out of range.
         """
         return self._q[m_id]
 
     @property
-    def tail_point(self):
-        """Return the centre coordinate of the last monomer added.
-
-        Returns:
-            numpy.ndarray: 3-D tail coordinate.
-        """
+    def tail_point(self) -> np.ndarray:
+        """Centre of the last monomer added."""
         return self._r[-1]
 
     @property
-    def vtp(self):
-        """Build a labelled vtkPolyData merging all monomer surfaces.
-
-        Each monomer surface is annotated with its integer ID via
-        :func:`add_label_to_poly` before merging.
-
-        Returns:
-            vtk.vtkPolyData: Combined polygon dataset.
-        """
+    def vtp(self) -> vtk.vtkPolyData:
+        """The monomers' surfaces merged, their cells labelled by ID."""
 
         app_flt = vtk.vtkAppendPolyData()
 
-        for m_id in range(len(self._m)):
-            m_poly = self._m[m_id].vtp
-            add_label_to_poly(m_poly, self._ids[m_id], GTRUTH_VTP_LBLS)
+        for mmer, mmer_id in zip(self._m, self._ids):
+            m_poly = mmer.vtp
+            add_label_to_poly(m_poly, mmer_id, GTRUTH_VTP_LBLS)
             app_flt.AddInputData(m_poly)
         app_flt.Update()
 
         return app_flt.GetOutput()
 
-    def get_skel(self, add_verts=True, add_lines=True, verts_rad=0):
-        """Build a skeleton vtkPolyData for the polymer chain.
-
-        Represents each monomer as a vertex (or sphere) and
-        connects consecutive centres with line segments.
+    def get_skel(
+        self,
+        add_verts: bool = True,
+        add_lines: bool = True,
+        verts_rad: float = 0,
+    ) -> vtk.vtkPolyData:
+        """Build the skeleton of the chain: its centres and the lines between.
 
         Args:
-            add_verts (bool): Include vertex glyphs (default True).
-            add_lines (bool): Include connecting lines
-                (default True).
-            verts_rad (float): Sphere radius for vertex glyphs;
-                use <= 0 for point vertices (default 0).
+            add_verts (bool): Adds a vertex cell at every monomer centre
+                or, with ``verts_rad`` above 0, a sphere in its place.
+            add_lines (bool): Adds a line between consecutive centres.
+            verts_rad (float): Radius of the spheres, in the unit of the
+                centres; 0 or less keeps the vertex cells.
 
         Returns:
-            vtk.vtkPolyData: Skeleton polygon dataset.
+            vtk.vtkPolyData: The skeleton. Its points are the monomer
+            centres in chain order, after the points of the spheres when
+            there are spheres (``merge_polys``).
+
+        Raises:
+            IndexError: If the chain has no monomer.
         """
 
         poly, points = vtk.vtkPolyData(), vtk.vtkPoints()
         verts, lines = vtk.vtkCellArray(), vtk.vtkCellArray()
-        sph_points = list()
+        sph_points = []
 
         if len(self._r) == 1:
             sph_points.append(self._r[0])
@@ -288,26 +315,37 @@ class Polymer(ABC):
 
         return poly
 
-    def add_monomer(self, r, t, q, m, mmer_id=0, code=""):
-        """Append a pre-transformed monomer to the polymer chain.
+    def add_monomer(
+        self,
+        r: np.ndarray,
+        t: np.ndarray,
+        q: np.ndarray,
+        m: Monomer,
+        mmer_id: int = 0,
+        code: str = "",
+    ) -> None:
+        """Append a monomer that is already at its pose to the chain.
 
-        Updates the internal lists of positions, tangents,
-        quaternions, and IDs, and recalculates the total chain
-        length.
+        The centre, tangent, quaternion, monomer, ID and code are held as
+        given (not copied). The chain length grows by the distance from
+        the previous centre to ``r``; it is 0 with a single monomer.
 
         Args:
-            r (numpy.ndarray): Centre-of-mass position (x, y, z).
-            t (numpy.ndarray): Tangent direction (x, y, z).
-            q (numpy.ndarray): Rotation quaternion [w, x, y, z].
-            m (Monomer): The placed Monomer instance.
-            mmer_id (int): Monomer type ID (default 0).
-            code (str): Monomer code string (default '').
+            r (np.ndarray): ``(3,)`` centre of the monomer.
+            t (np.ndarray): ``(3,)`` tangent of the chain at the monomer.
+            q (np.ndarray): ``(4,)`` rotation quaternion ``(w, x, y, z)``
+                of the monomer.
+            m (Monomer): The monomer, already moved to that pose: this
+                method does not move it.
+            mmer_id (int): ID of the monomer's type; it is the index of
+                its sub-volume in :meth:`insert_density_svol`.
+            code (str): Code of the monomer's type.
 
         Raises:
-            TypeError: If r, t, q are not numpy arrays or m is not
-                a Monomer.
-            ValueError: If r, t are not length-3 or q is not
-                length-4.
+            TypeError: If ``r``, ``t`` or ``q`` is not an ndarray, or if
+                ``m`` is not a :class:`Monomer`.
+            ValueError: If ``r`` or ``t`` does not have length 3, or ``q``
+                length 4.
         """
         if not (
             isinstance(r, np.ndarray)
@@ -316,10 +354,10 @@ class Polymer(ABC):
             and isinstance(m, Monomer)
         ):
             raise TypeError(
-                "r, t, q must be numpy arrays and " "m must be a Monomer."
+                "r, t, q must be numpy arrays and m must be a Monomer."
             )
         if len(r) != 3 or len(t) != 3 or len(q) != 4:
-            raise ValueError("r and t must have 3 elements, " "q must have 4.")
+            raise ValueError("r and t must have 3 elements, q must have 4.")
         self._r.append(r)
         self._t.append(t)
         self._q.append(q)
@@ -332,20 +370,36 @@ class Polymer(ABC):
             self._t_length += points_distance(self._r[-1], self._r[-2])
 
     def insert_density_svol(
-        self, m_svol, tomo, v_size=1, merge="max", off_svol=None
-    ):
-        """Stamp all monomers of this polymer into a tomogram.
+        self,
+        m_svol: np.ndarray | Sequence[np.ndarray],
+        tomo: np.ndarray,
+        v_size: float = 1,
+        merge: str = "max",
+        off_svol: np.ndarray | None = None,
+    ) -> None:
+        """Stamp every monomer of the chain into a tomogram.
+
+        Each monomer stamps the sub-volume that ``m_svol`` holds for its
+        ID, at its own pose (``Monomer.insert_density_svol``).
 
         Args:
-            m_svol (numpy.ndarray | list[numpy.ndarray]): Reference
-                monomer sub-volume(s).  A single array is wrapped in
-                a list; list index corresponds to monomer ID.
-            tomo (numpy.ndarray): Target tomogram modified in place.
-            v_size (float): Voxel size in Angstroms (default 1).
-            merge (str): Blending strategy: 'max' (default), 'min',
-                'sum', or 'insert'.
-            off_svol (array-like, optional): Offset for sub-volume
-                centre coordinates.
+            m_svol (np.ndarray | Sequence[np.ndarray]): The reference
+                sub-volumes, indexed by monomer ID. A single array stands
+                for a list of one, the sub-volume of ID 0.
+            tomo (np.ndarray): 3-D tomogram, modified in place.
+            v_size (float): Voxel size in A.
+            merge (str): How a stamp combines with ``tomo``: ``"max"``,
+                ``"min"``, ``"sum"``, ``"insert"`` or ``"and"``. It is not
+                checked here: any other value leaves ``tomo`` unchanged.
+            off_svol (np.ndarray | None): ``(3,)`` offset of every stamp's
+                centre, in voxels; each monomer turns it by its own
+                queued rotations.
+
+        Raises:
+            IndexError: If ``m_svol`` has no entry at the ID of a monomer.
+            TypeError: For a monomer with a rotation in its queue, if its
+                sub-volume is not a 3-D ndarray, or if ``off_svol`` is
+                given and is not an ndarray of 3 elements.
         """
         if isinstance(m_svol, np.ndarray):
             m_svol = [
@@ -357,30 +411,46 @@ class Polymer(ABC):
             )
 
     @abstractmethod
-    def set_reference(self):
-        """Set the reference monomer for this polymer."""
+    def set_reference(self) -> None:
+        """Place the first monomer of the chain; left to the subclasses.
+
+        Raises:
+            NotImplementedError: In this base class.
+        """
         raise NotImplementedError
 
     @abstractmethod
-    def gen_new_monomer(self):
-        """Generate a new monomer and return its placement data."""
+    def gen_new_monomer(
+        self,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, Monomer] | None:
+        """Propose the next monomer of the chain; left to the subclasses.
+
+        Raises:
+            NotImplementedError: In this base class.
+        """
         raise NotImplementedError
 
-    def overlap_polymer(self, monomer, over_tolerance=0):
-        """Test whether a monomer overlaps any monomer in this polymer.
+    def overlap_polymer(
+        self, monomer: Monomer, over_tolerance: float = 0
+    ) -> bool:
+        """Return whether a candidate monomer overlaps a monomer of the chain.
 
-        Iterates backwards over the chain (most recent monomers first)
-        and short-circuits once the inter-centre distance exceeds
-        the test monomer's diameter.
+        The chain is walked from its last monomer to its first. The
+        overlap with a chain monomer is the fraction of that monomer's
+        surface vertices that lie inside the candidate's surface
+        (``monomer.overlap_fraction`` of the chain monomer). It is
+        measured only when the two centres are at most the candidate's
+        ``diameter`` apart.
 
         Args:
-            monomer (Monomer): The candidate monomer to test.
-            over_tolerance (float): Maximum allowed overlap fraction
-                (default 0).
+            monomer (Monomer): The candidate.
+            over_tolerance (float): Largest fraction allowed, in [0, 1]
+                (not checked here). The test is off at 1, which the
+                fraction never exceeds.
 
         Returns:
-            bool: True if an overlap exceeding over_tolerance is
-                found.
+            bool: True at the first chain monomer whose fraction is
+            strictly above ``over_tolerance``; False if there is none.
         """
 
         selector = vtk.vtkSelectEnclosedPoints()

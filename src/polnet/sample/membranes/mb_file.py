@@ -3,9 +3,6 @@
 Defines :class:`MbFile`, which parses ``.mbs`` key-value
 configuration files and exposes membrane type and geometry
 parameters to the factory and generator pipeline.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
 """
 
 import ast
@@ -13,42 +10,52 @@ from pathlib import Path
 
 
 class MbFile:
-    """Parser for ``.mbs`` membrane configuration files.
+    """Parser of ``.mbs`` membrane configuration files.
 
-    Reads key-value pairs from a text file (ignoring comments)
-    and stores them internally for retrieval by the membrane
-    factory.
-
-    Attributes:
-        __params (dict): Parsed key-value configuration.
+    Holds the ``KEY = value`` pairs that :meth:`load` reads. The
+    constructor takes no argument and starts with no key; the keys of
+    successive :meth:`load` calls on one object accumulate.
     """
 
-    def __init__(self):
-        """Initialise an empty membrane configuration."""
-        self.__params = {}
+    def __init__(self) -> None:
+        self.__params: dict = {}
 
     @property
-    def type(self):
-        """Return the membrane type string, or None if not loaded."""
+    def type(self) -> str | None:
+        """The ``MB_TYPE`` value of the loaded keys, ``None`` when absent."""
         return self.__params.get("MB_TYPE", None)
 
     def load(self, in_file: Path) -> dict:
-        """Load membrane parameters from a ``.mbs`` file.
+        """Read the ``KEY = value`` lines of an ``.mbs`` file.
+
+        Each line is stripped. Blank lines, lines that start with ``#`` and
+        lines without ``=`` are skipped, and a line is cut at its first
+        ``#`` (also one inside a quoted value). The rest is split at its
+        first ``=`` into a key and a value, both stripped. The value is
+        parsed with ``ast.literal_eval`` and kept as the string when that
+        raises ``ValueError`` or ``SyntaxError`` (``MB_TYPE = sphere``
+        gives ``"sphere"``). A key met again takes the later value, and
+        the keys of earlier calls on this object are kept.
 
         Args:
-            in_file (Path): Path to the ``.mbs`` configuration
-                file.
+            in_file (Path): The ``.mbs`` file, read as UTF-8. It must be a
+                ``Path``: its ``suffix`` is read, which a ``str`` lacks.
 
         Returns:
-            dict: Shallow copy of the parsed parameter dictionary.
+            dict: A shallow copy of every key this object has loaded so
+            far, this file's included.
 
         Raises:
-            ValueError: If in_file does not have a ``.mbs``
-                extension.
-            FileNotFoundError: If in_file does not exist.
+            ValueError: If the suffix of ``in_file`` is not ``.mbs``
+                (case-sensitive; checked before the file's existence).
+            FileNotFoundError: If ``in_file`` does not exist.
         """
         if not in_file.suffix == ".mbs":
-            raise ValueError("Input file must have a .mbs extension.")
+            raise ValueError(
+                f"{in_file} does not have the .mbs extension; the "
+                "files listed under 'membranes' of the 'sample' section "
+                "must have it."
+            )
         if not in_file.exists():
             raise FileNotFoundError(f"Membrane file {in_file} does not exist.")
         with open(in_file, "r", encoding="utf-8") as f:

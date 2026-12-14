@@ -1,19 +1,20 @@
-# PolNet example configuration — all features enabled.
+# PolNet example configuration — most sample features: three lipid membrane
+# shapes, microtubules, actin, 20 cytosolic and 7 membrane proteins. It
+# renders density and labels.
 #
 # This YAML drives the full simulation pipeline.  Paths to model files
 # (.mbs, .flms, .pns, .pms, .tem) are resolved relative to folders.input.
-# See README.md § Configuration and § Output for details.
+# See docs/user_guide/configuration.md and docs/user_guide/output.md.
 
 metadata:
     version: "1.0"                     # Config format version (informational).
-    author: "Juan Diego Gallego Nicolás"
     date: "2025-11-06"
 
 folders:
     root: null                          # Project root; null = current working
                                         # directory when polnet is invoked.
     input: "data"                       # Directory containing input model files.
-    output: "results"                   # Directory where tomograms are written.
+    output: "results/all_features"      # Directory where tomograms are written.
 
 global:
     ntomos: 1                           # Number of tomograms to generate.
@@ -23,10 +24,10 @@ sample:
     voi_shape: [300, 300, 250]          # Volume of interest size in voxels.
     voi_offset: [4, 4, 4]               # Border padding excluded from object
                                         # placement in voxels.
-    v_size: 10.0                        # Voxel size in Angstroms (Å).
+    v_size: 10.0                        # Voxel size in A.
 
-    # Membrane generators — each .mbs file defines the shape, thickness,
-    # density contrast, and occupancy of one membrane population.
+    # Membranes — each .mbs file gives one lipid membrane: its shape,
+    # its size, its mask thickness and its lipids.
     membranes:
         - "in_mbs/sphere.mbs"
         - "in_mbs/ellipsoid.mbs"
@@ -38,42 +39,66 @@ sample:
         - "in_flms/mt.flms"
         - "in_flms/actin.flms"
 
-    # Cytosolic (free) proteins — each .pns file references a density
-    # map (.mrc) and specifies occupancy and placement parameters.
+    # Cytosolic (free) proteins — each .pns file references a
+    # registry code (data/templates/registry.yaml) and specifies
+    # occupancy and placement parameters.
     pns:
-        - "in_10A/4v4r_10A.pns"
-        - "in_10A/3j9i_10A.pns"
-        - "in_10A/4v4r_50S_10A.pns"
-        - "in_10A/4v4r_30S_10A.pns"
-        - "in_10A/6utj_10A.pns"
-        - "in_10A/5mrc_10A.pns"
-        - "in_10A/4v7r_10A.pns"
-        - "in_10A/2uv8_10A.pns"
-        - "in_10A/4v94_10A.pns"
-        - "in_10A/4cr2_10A.pns"
-        - "in_10A/3qm1_10A.pns"
-        - "in_10A/3h84_10A.pns"
-        - "in_10A/3gl1_10A.pns"
-        - "in_10A/3d2f_10A.pns"
-        - "in_10A/3cf3_10A.pns"
-        - "in_10A/2cg9_10A.pns"
-        - "in_10A/1u6g_10A.pns"
-        - "in_10A/1s3x_10A.pns"
-        - "in_10A/1qvr_10A.pns"
-        - "in_10A/1bxn_10A.pns"
+        - "in_pns/4v4r.pns"
+        - "in_pns/3j9i.pns"
+        - "in_pns/4v4r_50S.pns"
+        - "in_pns/4v4r_30S.pns"
+        - "in_pns/6utj.pns"
+        - "in_pns/5mrc.pns"
+        - "in_pns/4v7r.pns"
+        - "in_pns/2uv8.pns"
+        - "in_pns/4v94.pns"
+        - "in_pns/4cr2.pns"
+        - "in_pns/3qm1.pns"
+        - "in_pns/3h84.pns"
+        - "in_pns/3gl1.pns"
+        - "in_pns/3d2f.pns"
+        - "in_pns/3cf3.pns"
+        - "in_pns/2cg9.pns"
+        - "in_pns/1u6g.pns"
+        - "in_pns/1s3x.pns"
+        - "in_pns/1qvr.pns"
+        - "in_pns/1bxn.pns"
 
-    # Membrane-bound proteins — each .pms file references a density map
-    # and is placed on the surface of generated membranes.
+    # Membrane-bound proteins — each .pms file references a registry
+    # code and is placed on the surface of generated membranes.
     pms:
-        - "in_10A/mb_6rd4_10A.pms"
-        - "in_10A/mb_5wek_10A.pms"
-        - "in_10A/mb_4pe5_10A.pms"
-        - "in_10A/mb_5ide_10A.pms"
-        - "in_10A/mb_5gjv_10A.pms"
-        - "in_10A/mb_5kxi_10A.pms"
-        - "in_10A/mb_5tj6_10A.pms"
-        - "in_10A/mb_5tqq_10A.pms"
-        - "in_10A/mb_5vai_10A.pms"
-# TEM simulation — .tem file specifies tilt angles, SNR, and alignment errors.
-tem:
-    config: "in_tem/default.tem"
+        - "in_pms/mb_5wek.pms"
+        - "in_pms/mb_4pe5.pms"
+        - "in_pms/mb_5gjv.pms"
+        - "in_pms/mb_5kxi.pms"
+        - "in_pms/mb_5tj6.pms"
+        - "in_pms/mb_5tqq.pms"
+        - "in_pms/mb_5vai.pms"
+
+# Render stage — projects the sample stage's motif table into density,
+# labels and/or instances MRC volumes at a chosen voxel size. Used by
+# `polnet render`.
+render:
+    v_size: 10.0                        # Render voxel size in A.
+    outputs: [density, labels]          # Subset of density, labels, instances,
+                                        # mics, rec.
+    density_model: scattering           # Peng scattering factor per element
+                                        # under the resolution-anchored
+                                        # Gaussian; volts.
+    resolution_A: 10.0                  # Anchor resolution for the Gaussian
+                                        # kernel width.
+    gaussian_sigma_factor: 0.225        # sigma_A = factor * resolution_A.
+    ice_density_g_cm3: 0.93             # Bulk ice density in g/cm^3; 0 disables
+                                        # the solvent entirely.
+    ice_texture_amplitude: 0.0          # Ice texture amplitude, as a fraction
+                                        # of the ice level; 0 disables it.
+    ice_texture_length_A: 3.0           # Ice texture correlation length in A.
+    # Occupancy threshold a voxel must meet to be labelled. 0.5 is the physical
+    # default; a lower value labels more voxels (0.25 here). A lipid membrane
+    # is labelled over its whole band, independent of this key, except where
+    # a protein takes the voxel.
+    label_occupancy: 0.25
+    device: "auto"                      # "cpu", "cuda", "cuda:0,cuda:1", or
+                                        # "auto" (every visible CUDA device).
+    tile_budget_gb: 4.0                 # Per-tile memory budget in gigabytes.
+    tem: "in_tem/default.tem"           # .tem file; required for "mics"/"rec".

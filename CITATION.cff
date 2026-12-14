@@ -1,0 +1,42 @@
+cff-version: 1.2.0
+message: >-
+  If you use PolNet, please cite the article given in
+  preferred-citation.
+title: PolNet
+type: software
+version: 2.0.0
+date-released: 2026-12-15
+license: Apache-2.0
+repository-code: https://github.com/anmartinezs/polnet
+authors:
+  - given-names: Antonio
+    family-names: Martinez-Sanchez
+    email: anmartinezs@um.es
+    orcid: https://orcid.org/0000-0002-5865-2138
+  - given-names: Juan Diego
+    family-names: Gallego Nicolás
+    orcid: https://orcid.org/0009-0004-7079-3330
+  - given-names: Francisco
+    family-names: Aguilar-Martinez
+    orcid: https://orcid.org/0009-0004-5335-2920
+preferred-citation:
+  type: article
+  title: >-
+    Simulating the cellular context in synthetic datasets for
+    cryo-electron tomography
+  authors:
+    - family-names: Martinez-Sanchez
+      given-names: A.
+    - family-names: Lamm
+      given-names: L.
+    - family-names: Jasnin
+      given-names: M.
+    - family-names: Phelippeau
+      given-names: H.
+  journal: IEEE Transactions on Medical Imaging
+  year: 2024
+  volume: 43
+  issue: 11
+  start: 3742
+  end: 3754
+  doi: 10.1109/TMI.2024.3398401

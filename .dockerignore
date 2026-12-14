@@ -1,34 +1,28 @@
-# Version control
-.git/
-.github/
-.gitignore
+# The build context is an allowlist: everything is left out except what
+# the Dockerfile copies. Anything new in the tree (outputs, validation
+# data, notes) therefore stays out of the image unless it is added here.
+*
 
-# Virtual environments
-.venv/
-.format/
-venv/
+!pyproject.toml
+!README.md
+!LICENSE
+!NOTICE
+!src/
+!config/
+!data/
+!docker/entrypoint.sh
+!docker/constraints-*.txt
 
-# IDE
-.idea/
-.vscode/
+# Left out of the allowed directories: caches, generated data, bytecode.
+data/templates/cache/
+data/data_generated/
+data/output/
+src/gui/
+**/__pycache__/
+**/*.py[cod]
+**/*.egg-info/
+**/.DS_Store
 
-# Caches and build artifacts
-__pycache__/
-*.py[cod]
-*.egg-info/
-dist/
-build/
-docs/build/
-
-# Generated output (not needed in image)
-results/
-
-# Docker files (avoid recursive context)
-docker/
-
-# Development / documentation files
-tests/
-scripts/
-gui/
-docs/
-*.swp
+# Untracked local files a clone may hold in the allowed directories.
+config/curvatubes_*
+data/in_mbs/curvatubes_sweep/

@@ -1,0 +1,50 @@
+# Volume-filling tubular membrane network (curvatubes phase field,
+# 2000 x 2000 x 1000 A, about 0.3 M lipids) with ribosomes (4v4r and its 50S
+# and 30S subunits), the 20S proteasome (3j9i) and two membrane proteins
+# (5wek, 4pe5), on the GPU. The render section writes density, labels and
+# instances at 10 A, the construction voxel (200 x 200 x 100 voxels per
+# output). Same render keys and values as config/curved_membrane_patch.yaml,
+# except v_size and device (cuda here, auto there).
+# `polnet run` takes about 2.5 min and peaks at about 3 GB of GPU memory
+# (measured on an RTX 5090, 2026-12-10); both grow with the volume of
+# voi_shape. Every axis of voi_shape must be even: the curvatubes solver
+# stops on an odd one.
+metadata:
+    version: "1.0"
+    date: "2025-11-06"
+folders:
+    root: null
+    input: "data"
+    output: "results/tubular_membrane_network"
+global:
+    ntomos: 1
+    seed: 42
+sample:
+    voi_shape: [200, 200, 100]
+    voi_offset: [4, 4, 4]
+    v_size: 10.0
+    membranes:
+        - "in_mbs/curvatubes.mbs"
+    filaments: []
+    pns:
+        - "in_pns/4v4r.pns"
+        - "in_pns/3j9i.pns"
+        - "in_pns/4v4r_50S.pns"
+        - "in_pns/4v4r_30S.pns"
+    pms:
+        - "in_pms/mb_5wek.pms"
+        - "in_pms/mb_4pe5.pms"
+render:
+    v_size: 10.0                     # target resolution of the render
+    outputs: [density, labels, instances]
+    density_model: scattering
+    resolution_A: 10.0
+    gaussian_sigma_factor: 0.225
+    ice_density_g_cm3: 0.93
+    ice_texture_amplitude: 0.0
+    ice_texture_length_A: 3.0
+    label_occupancy: 0.5
+    band_occupancy: core          # lipid band: full (|d| <= d_max) or core (|d| <= band_core_A)
+    band_core_A: 15.0
+    device: "cuda"                # the first CUDA device; the curvatubes membrane needs one too
+    tile_budget_gb: 4.0
