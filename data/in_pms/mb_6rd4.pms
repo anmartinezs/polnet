@@ -1,0 +1,12 @@
+# WARNING: template under review. Not used in the example configurations.
+# The registry marks the membrane frame of pdb_6rd4 as needs_review: placed
+# with that frame, the protein sits outside the bilayer. Do not take the
+# membrane position of this template as validated; see
+# data/templates/PROVENANCE.md.
+MMER_ID = pdb_6rd4
+MMER_ISO = 0.5028846943575769
+PMER_L = 1.2
+PMER_L_MAX = 3000.0
+PMER_OCC = 0.5
+PMER_OVER_TOL = 0.01
+PMER_REVERSE_NORMALS = False

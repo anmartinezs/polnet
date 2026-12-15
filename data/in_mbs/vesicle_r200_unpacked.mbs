@@ -1,0 +1,20 @@
+# The vesicle of vesicle_r200.mbs with the lipid packing off (comparison
+# mode): each lipid is placed with one random conformer and azimuth and no
+# steric check. Every other key is the same. With the same seed, a run of
+# config/proteoliposome_scene_unpacked.yaml and one of
+# config/proteoliposome_scene.yaml still differ in their filaments and
+# proteins, because the random stream that places them changes: compare the
+# lipids, not the whole scenes. See docs/user_guide/configuration.md,
+# "Lipid packing".
+# MB_CENTER_A is the centre of a 1400 x 1400 x 800 A box: if voi_shape or
+# v_size changes, the centre must change too.
+MB_TYPE = lipid_sphere
+MB_CENTER_A = (700.0, 700.0, 400.0)
+MB_RADIUS_A = 200.0
+MB_LIPID_CODE = popc_c
+MB_LIPID_N_CONFORMERS = 200
+MB_LIPID_ENSEMBLE = templates/membranes/popc_charmm36_ensemble.pdb
+MB_LIPID_OFFSET_A = 19.55
+MB_LIPID_DEPTH_A = 15.133
+MB_LIPID_AREA_A2 = 64.0
+MB_LIPID_PACKING = off               # comparison mode: the plain placement (default: on)

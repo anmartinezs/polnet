@@ -1,0 +1,41 @@
+# Minimal example: a single atomistic POPC vesicle (r = 100 A), rendered at
+# 5 A on the CPU. The lipid packing uses the GPU when Warp and a CUDA device
+# are available (the run takes 8 s), the CPU otherwise (52 s). The smallest
+# run of the pipeline; a good first test of an installation.
+metadata:
+    version: "1.0"
+    date: "2026-09-22"
+folders:
+    root: null
+    input: "data"
+    output: "results/minimal_vesicle"
+global:
+    ntomos: 1
+    seed: 42
+sample:
+    voi_shape: [36, 36, 36]              # voxels at v_size; sphere + band + voi_offset border
+                                         # The vesicle's centre is fixed in A (MB_CENTER_A in
+                                         # in_mbs/vesicle_r100.mbs): if this size changes, check
+                                         # that the vesicle still lies inside the volume.
+    voi_offset: [4, 4, 4]
+    v_size: 10.0                     # construction (placement + collision) voxel size;
+                                     # the render may use a finer one
+    membranes:
+        - "in_mbs/vesicle_r100.mbs"
+    filaments: []
+    pns: []
+    pms: []
+render:
+    v_size: 5.0                      # target resolution of the render
+    outputs: [density, labels, instances]
+    density_model: scattering
+    resolution_A: 10.0
+    gaussian_sigma_factor: 0.225
+    ice_density_g_cm3: 0.93
+    ice_texture_amplitude: 0.0
+    ice_texture_length_A: 3.0
+    label_occupancy: 0.5
+    band_occupancy: core          # lipid band: full (|d| <= d_max) or core (|d| <= band_core_A)
+    band_core_A: 15.0
+    device: "cpu"
+    tile_budget_gb: 4.0

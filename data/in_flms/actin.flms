@@ -1,13 +1,103 @@
+# Actin filament
+# Flexible, optionally branched worm-like chain (HelixFiber).  The
+# repeat unit is a PDB-derived density for ONE actin subunit, stamped
+# once per helical step.
 FLMS_TYPE = actin
-HX_MMER_RAD = 25
-HX_PMER_L = 1.2
-HX_PMER_OCC = (0.5, 1) # (1.5, 5)
-HX_MIN_P_LEN = 17.7e4
-HX_HP_LEN = 720
-HX_MZ_LEN = 50
-HX_MZ_LEN_F = 0.2
-HX_OVER_TOL = 0 # In percentage
-HX_MIN_NMMER = 15
 
-A_BPROP = 0.5
-A_MAX_P_BRANCH = 5
+# ---- Subunit density ----
+# ACT_MONOMER_CODE names a template registry entry (see
+# data/templates/registry.yaml); the collision footprint is rendered
+# from its atoms at the sample voxel size and cached.  The template is
+# a SINGLE actin subunit cut from an INTERIOR segment of a reference
+# filament, with local frame:
+#   local +z: filament (helical) axis
+#   origin:   ON the axis, at the subunit's axial centre
+# The origin is NOT the subunit centroid: that sits ~15.8 A off-axis.
+# HelixFiber puts each unit's box centre on the filament curve and spins
+# it about the local tangent, so a centroid-centred map stamps every
+# subunit onto the axis and yields a rod, not a helix.  Source: PDB
+# 8F8P (2.26 A ADP F-actin, Carman et al. 2023); see
+# data/templates/registry.yaml provenance.
+ACT_MONOMER_CODE = 8f8p_monomer
+ACT_MMER_ISO = 0.1                  # Isosurface threshold, on the
+                                    # [0, 1] normalised footprint.
+ACT_SURF_DEC = 0.9                  # VTK polygon decimation ratio.
+
+# ---- Helical geometry ----
+# ACT_TWIST_DEG is the signed helical twist per subunit (deg); measured
+# on 8F8P: -166.62.  The sign is the biological handedness (F-actin is
+# left-handed).  The azimuth step (Delta zeta = ACT_TWIST_DEG mod 360)
+# and the axial period (H = 360 * HX_MZ_LEN / Delta zeta) are derived,
+# not configured.  The centreline itself is a worm-like chain (WLC),
+# stepped once per subunit by HX_MZ_LEN, with persistence length
+# HX_MIN_P_LEN (below, optionally spread by HX_P_LEN_SCALE): the
+# tangent turns by a random angle each step,
+# drawn so that the tangent autocorrelation decays as
+# exp(-HX_MZ_LEN / HX_MIN_P_LEN).
+ACT_TWIST_DEG = -166.62             # Signed helical twist per subunit
+                                    # (deg), measured on 8F8P.
+HX_MZ_LEN = 27.77                   # Axial rise per placed subunit (A);
+                                    # also the WLC contour step.
+
+# ---- Network / placement ----
+HX_PMER_OCC = (0.5, 1)              # Target occupancy (% of VOI), scalar
+                                    # or (lo, hi) sampled per build.
+HX_MIN_P_LEN = 17.7e4               # Persistence length (A), 17.7 um
+                                    # (Gittes et al. 1993).  Fixed
+                                    # unless HX_P_LEN_SCALE is set.
+# HX_P_LEN_SCALE = 0.0              # Optional (default 0).  Scale (A)
+                                    # of a per-filament exponential
+                                    # spread above HX_MIN_P_LEN; the
+                                    # draw is HX_MIN_P_LEN + Exp(scale).
+# The allowed overlap is split into three tests.  The
+# intra-filament floor -- for consecutive units of the SAME filament,
+# whose surfaces interdigitate -- is DERIVED from the template at
+# build time and has no config key.  The other two,
+# below, are independent, optional, and default to 0.
+ACT_OVER_TOL_INTER = 0.0            # Optional (default 0).  Allowed
+                                    # overlap fraction of another
+                                    # filament's surface found inside
+                                    # a candidate unit.
+ACT_OVER_TOL_VOI = 0.0              # Optional (default 0).  Allowed
+                                    # fraction of a candidate unit's
+                                    # vertices found outside the
+                                    # volume of interest (VOI).
+# ACT_PATHS_FILE = in_flms/paths.vtp  # Optional.  A .vtp with one line per
+                                    # filament (A, sample box frame): one
+                                    # filament is placed along each, no
+                                    # branching, HX_PMER_OCC ignored.
+# HX_MAX_TRIES = 1000               # Optional (default 1000, int >= 1).
+                                    # Placement attempts of the random
+                                    # build; it stops there even if
+                                    # HX_PMER_OCC is not reached.
+HX_MIN_NMMER = 30                   # Discard fibers shorter than this many
+                                    # placed units (30 x 27.77 A ~ 830 A).
+
+# ---- Branching ----
+# A branch stamps a rigid Arp2/3 complex against the mother wall, fitted
+# from PDB 7TPT (Ding et al. 2022); the complex and the daughter it
+# nucleates move together as one rigid body (arp23/geom.py).  The branch
+# angle, seed offset and assembly pose are all DERIVED from that fit and
+# are not configurable here -- see arp23/geom.py and the ACT_ARP_* keys
+# below for the complex's own density.  The only remaining knob is how
+# hard the whole assembly is tilted against the mother.
+A_BPROP = 0.5                       # Per-placement branching probability.
+A_MAX_P_BRANCH = 5                  # Max branches per fiber (0 disables).
+ACT_ARP_TILT_STD_DEG = 7.0          # Assembly tilt std (deg) applied to the
+                                    # Arp2/3 complex + daughter together
+                                    # against the mother; <= 0 makes the
+                                    # assembly untilted.  The branch angle
+                                    # itself is the fitted BRANCH_ANGLE_DEG
+                                    # (arp23/geom.py), not a config key.
+
+# ---- Arp2/3 complex density ----
+# ACT_ARP_CODE names a template registry entry, resolved the same way
+# as ACT_MONOMER_CODE.  The entry is the rigid Arp2/3 complex (Arp2,
+# Arp3, ARPC1-5) in PDB 7TPT's own deposited orientation, centroid at
+# the local origin; the rotation into the mother's frame is a fitted
+# constant (ARP_POSE_Q, arp23/geom.py) applied at placement time, not
+# in the registry entry.  See data/templates/registry.yaml provenance.
+ACT_ARP_CODE = 7tpt_arp23
+ACT_ARP_MMER_ISO = 0.1              # Isosurface threshold, on the
+                                    # [0, 1] normalised footprint.
+ACT_ARP_SURF_DEC = 0.9              # VTK polygon decimation ratio.

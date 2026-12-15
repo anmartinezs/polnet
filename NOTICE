@@ -11,7 +11,7 @@ Third-party software bundled with this distribution
 curvatubes (cvtub)
   Location:  src/external/cvtub/
   License:   MIT
-  Copyright: (c) 2021 Anna Song
+  Copyright: Copyright (c) 2021 Anna SONG
   Upstream:  https://github.com/annasongmaths/curvatubes
 
   The full MIT license text is included at src/external/cvtub/LICENSE.
@@ -26,5 +26,83 @@ curvatubes (cvtub)
   3. Code formatting — all .py files reformatted with black (line-length
      79) on 2026-02-26 for consistency with the polnet codebase.
      No functional changes.
+
+=========================================================================
+
+=========================================================================
+Code ported from other projects
+=========================================================================
+
+tem-tomo (CTF model)
+  Location:  src/polnet/tem/ctf.py
+  The CTF code in polnet.tem is ported from tem-tomo (C. Rougier and
+  A. Martinez-Sanchez) and is distributed under PolNet's license.
+
+Relion (rotation matrix from Euler angles)
+  Location:  src/polnet/utils/affine.py, function rot_mat_zyz
+  Source:    Relion, src/euler.cpp, function Euler_angles2matrix
+             https://github.com/3dem/relion
+  License:   GNU General Public License, version 2 or (at your option)
+             any later version, as the header of euler.cpp states
+  Authors:   Sjors H.W. Scheres (MRC Laboratory of Molecular Biology).
+             euler.cpp derives from Xmipp, by Carlos Oscar S. Sorzano
+             (Unidad de Bioinformatica, Centro Nacional de
+             Biotecnologia, CSIC), under the same license.
+  Changes:   Translated from C++ to Python; the function returns the
+             transpose of the 3x3 matrix, takes radians as well as
+             degrees, and has no homogeneous (4x4) form.
+
+=========================================================================
+
+=========================================================================
+External programs this distribution calls but does not include
+=========================================================================
+
+IMOD (https://bio3d.colorado.edu/imod/) is a separate program under the
+GNU General Public License, version 2: PolNet runs its "tilt" and
+"ctfphaseflip" programs as separate processes for the "rec" output, and
+this distribution does not include IMOD. A Docker image built with
+docker/Dockerfile does include it.
+
+=========================================================================
+
+=========================================================================
+Third-party data included in this distribution
+=========================================================================
+
+POPC lipid conformers
+  Location:    data/templates/membranes/popc_charmm36_ensemble.pdb
+               data/templates/membranes/popc_charmm36_ensemble.cif
+               data/templates/membranes/popc_charmm36_nmrlipids.pdb
+               data/templates/membranes/popc_name_inference.pdb
+  Source:      Nencini, Ricky (2018). "Simulation data for CHARMM36 POPC
+               bilayer, 100 lipids/leaflet, 310K, GROMACS 5.1.4".
+               Zenodo. https://doi.org/10.5281/zenodo.1198158
+  License:     Creative Commons Attribution 4.0 International (CC BY 4.0)
+               https://creativecommons.org/licenses/by/4.0/legalcode
+  Changes:     The files are derived from the record's file start.gro:
+               the 200 POPC molecules were extracted, made whole across
+               the periodic boundary, converted from nanometres to
+               angstroms and written in PDB and mmCIF format.
+               popc_name_inference.pdb is one of those molecules with the
+               element column left blank and 17 atom names written
+               digit-first. The full list of changes is in
+               data/templates/membranes/PROVENANCE.md.
+
+Protein and filament templates derived from the Protein Data Bank
+  Location:    data/templates/cif/
+               data/templates/pdbs/
+  Source:      Protein Data Bank entries, obtained from RCSB PDB
+               (https://www.rcsb.org). The entry, its DOI and its primary
+               citation are listed per template in
+               data/templates/PROVENANCE.md.
+  License:     CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
+               https://creativecommons.org/publicdomain/zero/1.0/
+               (wwPDB usage policy:
+               https://www.wwpdb.org/about/usage-policies)
+  Changes:     Some files are unmodified and others are derived (rigid
+               transforms, chain subsets, merged chains, format
+               conversion). The changes are listed per template in
+               data/templates/PROVENANCE.md.
 
 =========================================================================

@@ -1,17 +1,22 @@
 """Cytosolic proteins sub-package (pns).
 
-Re-exports :class:`PnFile`, :class:`Pn`, :class:`PnGen`, and
-:class:`PnSAWLCNet` for use by the sample generation pipeline.
+Turns a ``.pns`` configuration file into the pieces the sample generator
+needs to place proteins in the free volume. It takes the keys of a
+parsed ``.pns`` file, a template registry and the voxel size, and gives
+back the monomer model with its placement parameters. The network then
+takes the VOI and the monomer surface, and grows self-avoiding chains
+of monomers in the free voxels up to a target occupancy; every placed
+monomer is carved out of the VOI.
 
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
+* :class:`~polnet.sample.pns.pn_file.PnFile` is the ``.pns`` loader.
+* :class:`~polnet.sample.pns.pn.PnGen` is the monomer model and its
+  placement parameters.
+* ``PnSAWLCNet`` is the name this module gives to
+  :class:`~polnet.sample.pns.pn_network.NetSAWLC`, the network.
 """
 
-from .pn import (
-    Pn,
-    PnGen,
-)
+from .pn import PnGen
 from .pn_file import PnFile
 from .pn_network import NetSAWLC as PnSAWLCNet
 
-__all__ = ["PnFile", "Pn", "PnGen", "PnSAWLCNet"]
+__all__ = ["PnFile", "PnGen", "PnSAWLCNet"]

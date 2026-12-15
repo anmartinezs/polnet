@@ -1,10 +1,11 @@
-"""Filaments sub-package: helical fiber generators.
+"""Filament sub-package: helical fiber generators.
 
-Re-exports :class:`FlmsFactory` and :class:`FlmsFile` for use
-by the sample generation pipeline.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
+Turns a ``.flms`` configuration file into the pieces the sample
+generator needs to place filament networks: it takes a parsed ``.flms``
+file and a template registry, and gives back the repeat units, the
+parameter generator and the network class of a microtubule or actin
+build. This module re-exports :class:`FlmsFactory` and
+:class:`FlmsFile`.
 """
 
 from .flms_factory import FlmsFactory

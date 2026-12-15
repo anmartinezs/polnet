@@ -1,0 +1,13 @@
+# Atomistic POPC vesicle, r = 200 A, centred in a 1400 x 1400 x 800 A scene
+# box. See vesicle_r100.mbs for the key descriptions.
+# MB_CENTER_A is fixed: if voi_shape or v_size changes, the centre must
+# change too.
+MB_TYPE = lipid_sphere
+MB_CENTER_A = (700.0, 700.0, 400.0)
+MB_RADIUS_A = 200.0
+MB_LIPID_CODE = popc_c
+MB_LIPID_N_CONFORMERS = 200
+MB_LIPID_ENSEMBLE = templates/membranes/popc_charmm36_ensemble.pdb
+MB_LIPID_OFFSET_A = 19.55
+MB_LIPID_DEPTH_A = 15.133
+MB_LIPID_AREA_A2 = 64.0

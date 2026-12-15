@@ -1,11 +1,17 @@
-"""Common mathematical and volumetric utility functions.
+"""General numeric, volume and VTK helpers.
 
-Provides density normalisation, uniform sampling on spheres,
-sub-volume insertion into tomograms, and other shared operations
-used across the Polnet simulation modules.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
+Contains isosurface extraction and ``vtkPolyData`` filtering
+(:func:`iso_surface`, :func:`poly_filter_triangles`,
+:func:`poly_threshold`, :func:`point_to_poly`), the enclosed
+volume a surface carries as field data
+(:func:`poly_record_volume`, :func:`poly_recorded_volume`,
+:func:`poly_forget_volume`), sub-volume
+insertion (:func:`insert_svol_tomo`), volume helpers
+(:func:`lin_map`, :func:`vol_cube`, :func:`numpy_to_vti`), point
+interpolation (:func:`trilin_interp`, :func:`nn_iterp`), random
+draws (:func:`gen_uni_s2_sample`, :func:`gen_bounded_exp`), angle
+wrapping (:func:`wrap_angle`) and file-system helpers
+(:func:`git_sha`, :func:`clean_dir`).
 """
 
 import errno
@@ -13,27 +19,66 @@ import math
 import os
 import shutil
 import stat
+import subprocess
+from collections.abc import Sequence
 
 import numpy as np
-import skimage
 import vtk
 from vtkmodules.util import numpy_support
 
 from ..logging_conf import _LOGGER as logger
 
 PI_2 = 2 * np.pi
-VTK_RAY_TOLERANCE = 0.000001  # 0.001
+VTK_RAY_TOLERANCE = 0.000001
+# Field-data array (one value) with the volume a surface encloses,
+# kept when the mesh itself no longer gives it: poly_decimate opens
+# the closed surface it reduces.
+ENCLOSED_VOL_FIELD_STR = "enclosed_volume"
+# Attribute of the surface's Python object that caches the read of
+# that array, as (modification time of the surface, value).
+_ENCLOSED_VOL_CACHE = "_polnet_enclosed_volume"
 
 
-def gen_uni_s2_sample(center, rad):
-    """Generate a coordinate drawn uniformly from a sphere surface.
+def git_sha(package_dir: str | os.PathLike) -> str:
+    """Return the current git commit SHA, or "unknown" on failure.
 
     Args:
-        center (array-like): Sphere centre as a 3-element vector.
+        package_dir (str | os.PathLike): Directory to run
+            ``git rev-parse HEAD`` from.
+
+    Returns:
+        str: The current commit SHA, or "unknown" if it cannot be
+        determined (e.g. not a git checkout, or a folder that does
+        not exist).
+    """
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=package_dir,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return result.stdout.strip()
+    except (subprocess.CalledProcessError, OSError):
+        return "unknown"
+
+
+def gen_uni_s2_sample(
+    center: Sequence[float] | np.ndarray, rad: float
+) -> np.ndarray:
+    """Generate a coordinate drawn uniformly from a sphere surface.
+
+    The direction is a normalised draw of three standard normals from
+    the NumPy global generator (``np.random``).
+
+    Args:
+        center (Sequence[float] | np.ndarray): Sphere centre as a
+            3-element vector.
         rad (float): Sphere radius.
 
     Returns:
-        numpy.ndarray: A 3-D coordinate on the sphere surface.
+        np.ndarray: A 3-D coordinate on the sphere surface.
     """
     X = np.random.randn(1, 3)[0]
     norm = rad / np.linalg.norm(X)
@@ -41,12 +86,12 @@ def gen_uni_s2_sample(center, rad):
     return X + center
 
 
-def points_distance(a, b):
+def points_distance(a: np.ndarray, b: np.ndarray) -> float:
     """Compute the Euclidean distance between two points.
 
     Args:
-        a (numpy.ndarray): First point as a 3-element array.
-        b (numpy.ndarray): Second point as a 3-element array.
+        a (np.ndarray): First point as a 3-element array.
+        b (np.ndarray): Second point as a 3-element array.
 
     Returns:
         float: The Euclidean distance d(a, b).
@@ -55,43 +100,55 @@ def points_distance(a, b):
     return math.sqrt((hold * hold).sum())
 
 
-def iso_surface(tomo, th, flp=None, closed=False, normals=None):
+def iso_surface(
+    tomo: np.ndarray,
+    th: float,
+    flp: int | None = None,
+    closed: bool = False,
+    normals: str | None = None,
+) -> vtk.vtkPolyData:
     """Extract an isosurface from a 3-D volume via Marching Cubes.
 
     Args:
-        tomo (numpy.ndarray): Input 3-D volume.
+        tomo (np.ndarray): Input 3-D volume. The surface comes out in
+            its voxel coordinates, X along axis 0.
         th (float): Isovalue threshold.
-        flp (int, optional): Axis to flip before extraction
-            (0, 1, or 2). Defaults to None.
-        closed (bool): If True, pads the volume to guarantee a
-            closed surface (valid only for binary inputs).
-            Defaults to False.
-        normals (str, optional): Normal orientation — 'inwards',
-            'outwards', or None (default, no reorientation).
+        flp (int | None): Axis along which the volume is flipped
+            before extraction (0, 1, or 2). None (default) flips
+            nothing, and neither does a value below 0 or above 3.
+        closed (bool): Must be False (default). The surface is the
+            one marching cubes extracts, open wherever the
+            isosurface reaches the edge of the volume; closing it
+            there is not implemented.
+        normals (str | None): Orientation ``vtkPolyDataNormals`` gives
+            the normals: 'inwards', or outwards for 'outwards' and
+            any other value that is not None. None (default) keeps
+            the normals of marching cubes, which point towards the
+            lower values of the volume.
 
     Returns:
-        vtk.vtkPolyData: A triangle-only polygon dataset.
+        vtk.vtkPolyData: A triangle-only polygon dataset; an empty one
+        if the volume does not cross ``th``.
 
     Raises:
-        RuntimeError: If closed is True but the output surface
-            is not closed.
+        NotImplementedError: If closed is true.
+        TypeError: If tomo is not a numpy array.
+        ValueError: If tomo is not 3-D.
     """
+
+    if closed:
+        raise NotImplementedError(
+            "iso_surface(closed=True) is not implemented: the surface "
+            "is left open where the isosurface reaches the edge of the "
+            "volume. Call it with closed=False."
+        )
 
     march = vtk.vtkMarchingCubes()
     tomo_vtk = numpy_to_vti(tomo)
-    if closed:
-        padder = vtk.vtkImageConstantPad()
-        padder.SetInputData(tomo_vtk)
-        padder.SetConstant(0)
-        padder.SetOutputWholeExtent(
-            -1, tomo.shape[0], -1, tomo.shape[1], -1, tomo.shape[2]
-        )
-        padder.Update()
-        tomo_vtk = padder.GetOutput()
 
     if flp is not None:
         flp_i = int(flp)
-        if (flp_i >= 0) and (flp_i <= 3):
+        if 0 <= flp_i <= 3:
             fliper = vtk.vtkImageFlip()
             fliper.SetFilteredAxis(flp_i)
             fliper.SetInputData(tomo_vtk)
@@ -114,38 +171,90 @@ def iso_surface(tomo, th, flp=None, closed=False, normals=None):
         orienter.Update()
         hold_poly = orienter.GetOutput()
 
-    if closed and (not is_closed_surface(hold_poly)):
-        raise RuntimeError
-
     return hold_poly
 
 
-def is_closed_surface(poly):
-    """Check whether a vtkPolyData surface is closed (watertight).
+def poly_record_volume(poly: vtk.vtkPolyData, vol: float) -> None:
+    """Record on a surface the volume it encloses.
+
+    The value is stored as the one-value field-data array
+    ``ENCLOSED_VOL_FIELD_STR`` (``"enclosed_volume"``, a
+    ``vtkDoubleArray``), replacing a previous one. ``DeepCopy`` and
+    ``vtkTransformPolyDataFilter`` pass field data on, so the value
+    follows the surface through rotations and translations;
+    :func:`~polnet.utils.affine.poly_scale` rescales it, and
+    :func:`~polnet.utils.poly.merge_polys` keeps that of its first
+    input only.
 
     Args:
-        poly (vtk.vtkPolyData): Input polygon dataset.
+        poly (vtk.vtkPolyData): Surface to annotate, in place.
+        vol (float): Enclosed volume, in the cubed length unit of
+            the surface's coordinates.
+    """
+    array = vtk.vtkDoubleArray()
+    array.SetName(ENCLOSED_VOL_FIELD_STR)
+    array.SetNumberOfTuples(1)
+    array.SetValue(0, float(vol))
+    poly.GetFieldData().AddArray(array)
+    setattr(poly, _ENCLOSED_VOL_CACHE, (poly.GetMTime(), float(vol)))
+
+
+def poly_recorded_volume(poly: vtk.vtkPolyData) -> float | None:
+    """Return the enclosed volume recorded on a surface.
+
+    The answer is cached on the Python object of the surface and
+    reused while the surface is not modified (its ``GetMTime``):
+    a monomer is built from its template's surface for every
+    placement attempt, and reaching the array through VTK each time
+    costs far more than the lookup itself in a scene with many
+    surfaces alive (about 150 microseconds a read with the 4 000
+    units of a microtubule scene, 20 % of its build).
+
+    Args:
+        poly (vtk.vtkPolyData): Surface to read.
 
     Returns:
-        bool: True if the surface is closed, False otherwise.
+        float | None: The value :func:`poly_record_volume` stored, in
+        the cubed length unit of the surface's coordinates; None
+        if the surface carries none.
     """
-    selector = vtk.vtkSelectEnclosedPoints()
-    selector.CheckSurfaceOn()
-    selector.SetSurfaceData(poly)
-    if selector.GetCheckSurface() > 0:
-        return True
+    mtime = poly.GetMTime()
+    cached = getattr(poly, _ENCLOSED_VOL_CACHE, None)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    array = poly.GetFieldData().GetArray(ENCLOSED_VOL_FIELD_STR)
+    if array is None or array.GetNumberOfTuples() < 1:
+        vol = None
     else:
-        return False
+        vol = float(array.GetValue(0))
+    setattr(poly, _ENCLOSED_VOL_CACHE, (mtime, vol))
+    return vol
 
 
-def poly_filter_triangles(poly):
+def poly_forget_volume(poly: vtk.vtkPolyData) -> None:
+    """Remove from a surface the enclosed volume recorded on it.
+
+    For a surface that is about to be written: the value describes
+    one monomer, not the merge of many. A surface with no recorded
+    volume is left as it is.
+
+    Args:
+        poly (vtk.vtkPolyData): Surface to clear, in place.
+    """
+    poly.GetFieldData().RemoveArray(ENCLOSED_VOL_FIELD_STR)
+
+
+def poly_filter_triangles(poly: vtk.vtkPolyData) -> vtk.vtkPolyData:
     """Filter a vtkPolyData to retain only triangle cells.
 
+    Polygons are split into triangles (``vtkTriangleFilter``); vertex
+    and line cells are dropped.
+
     Args:
-        poly (vtk.vtkPolyData): Input polygon dataset.
+        poly (vtk.vtkPolyData): Input polygon dataset; not modified.
 
     Returns:
-        vtk.vtkPolyData: Copy containing only triangles.
+        vtk.vtkPolyData: A new dataset containing only triangles.
     """
     cut_tr = vtk.vtkTriangleFilter()
     cut_tr.SetInputData(poly)
@@ -155,16 +264,23 @@ def poly_filter_triangles(poly):
     return cut_tr.GetOutput()
 
 
-def numpy_to_vti(array, spacing=None):
+def numpy_to_vti(
+    array: np.ndarray, spacing: Sequence[float] | None = None
+) -> vtk.vtkImageData:
     """Convert a 3-D numpy array to a vtkImageData object.
 
     Args:
-        array (numpy.ndarray): Input 3-D array.
-        spacing (list[float] | None): Voxel spacing for each axis
+        array (np.ndarray): Input 3-D array. ``array[i, j, k]`` becomes
+            the scalar of point ``(i, j, k)``, copied as float32.
+        spacing (Sequence[float] | None): Voxel spacing for each axis
             (default ``[1, 1, 1]``).
 
     Returns:
         vtk.vtkImageData: The resulting VTK image object.
+
+    Raises:
+        TypeError: If array is not a numpy array.
+        ValueError: If array is not 3-D.
     """
     if spacing is None:
         spacing = [1, 1, 1]
@@ -187,78 +303,32 @@ def numpy_to_vti(array, spacing=None):
     return image
 
 
-def get_sub_copy(tomo, sub_pt, sub_shape):
-    """Extract a sub-volume centred on a point from a tomogram.
-
-    Out-of-bounds regions are zero-filled.
-
-    Args:
-        tomo (numpy.ndarray): Input 3-D tomogram.
-        sub_pt (array-like): Centre voxel of the sub-volume
-            (x, y, z).
-        sub_shape (tuple[int, int, int]): Output sub-volume shape;
-            all dimensions must be even.
-
-    Returns:
-        numpy.ndarray: Copy of the sub-volume with the requested
-            shape.
-    """
-
-    nx, ny, nz = sub_shape[0], sub_shape[1], sub_shape[2]
-    mx, my, mz = tomo.shape[0], tomo.shape[1], tomo.shape[2]
-    mx1, my1, mz1 = mx - 1, my - 1, mz - 1
-    hl_x, hl_y, hl_z = int(nx * 0.5), int(ny * 0.5), int(nz * 0.5)
-    x, y, z = (
-        int(round(sub_pt[0])),
-        int(round(sub_pt[1])),
-        int(round(sub_pt[2])),
-    )
-
-    off_l_x, off_l_y, off_l_z = x - hl_x, y - hl_y, z - hl_z
-    off_h_x, off_h_y, off_h_z = x + hl_x, y + hl_y, z + hl_z
-    dif_l_x, dif_l_y, dif_l_z = 0, 0, 0
-    dif_h_x, dif_h_y, dif_h_z = nx, ny, nz
-    if off_l_x < 0:
-        dif_l_x = abs(off_l_x)
-        off_l_x = 0
-    if off_l_y < 0:
-        dif_l_y = abs(off_l_y)
-        off_l_y = 0
-    if off_l_z < 0:
-        dif_l_z = abs(off_l_z)
-        off_l_z = 0
-    if off_h_x >= mx:
-        dif_h_x = nx - off_h_x + mx1
-        off_h_x = mx1
-    if off_h_y >= my:
-        dif_h_y = ny - off_h_y + my1
-        off_h_y = my1
-    if off_h_z >= mz:
-        dif_h_z = nz - off_h_z + mz1
-        off_h_z = mz1
-
-    # Make the subvolume copy
-    hold_sv = np.zeros(shape=sub_shape, dtype=tomo.dtype)
-    hold_sv[dif_l_x:dif_h_x, dif_l_y:dif_h_y, dif_l_z:dif_h_z] = tomo[
-        off_l_x:off_h_x, off_l_y:off_h_y, off_l_z:off_h_z
-    ]
-
-    return hold_sv
-
-
-def insert_svol_tomo(svol, tomo, sub_pt, merge="max"):
+def insert_svol_tomo(
+    svol: np.ndarray,
+    tomo: np.ndarray,
+    sub_pt: Sequence[float] | np.ndarray,
+    merge: str = "max",
+) -> None:
     """Stamp a sub-volume into a target tomogram at a given centre.
 
-    Voxels that fall outside the tomogram bounds are silently
-    clipped.
+    Along an axis where ``svol`` has ``n`` voxels, the block written
+    is ``2 * (n // 2)`` voxels long and starts at
+    ``round(c) - n // 2``, ``c`` being the centre coordinate: voxel
+    ``n // 2`` of ``svol`` lands on the rounded centre, and for an odd
+    ``n`` the last plane of ``svol`` is left out (a side of one voxel
+    stamps nothing). Voxels that fall outside the tomogram bounds are
+    silently clipped, and the last plane of the tomogram along every
+    axis (index ``shape - 1``) is never written.
 
     Args:
-        svol (numpy.ndarray): Input sub-volume to stamp.
-        tomo (numpy.ndarray): Target tomogram modified in place.
-        sub_pt (array-like): Centre voxel of the insertion point
-            (x, y, z).
-        merge (str): Blending strategy — 'max' (default), 'min',
-            'sum', 'insert', or 'and'.
+        svol (np.ndarray): Input 3-D sub-volume to stamp.
+        tomo (np.ndarray): Target 3-D tomogram, modified in place.
+        sub_pt (Sequence[float] | np.ndarray): Centre voxel of the insertion
+            point (x, y, z); each coordinate is rounded with Python's ``round``
+            (halves go to the even integer).
+        merge (str): Blending strategy: 'max' (default), 'min',
+            'sum', 'insert', or 'and'. With any other value nothing
+            is written.
     """
 
     sub_shape = svol.shape
@@ -295,18 +365,12 @@ def insert_svol_tomo(svol, tomo, sub_pt, merge="max"):
     if off_h_z >= mz:
         dif_h_z = nz - off_h_z + mz1
         off_h_z = mz1
-    if off_l_x > off_h_x:
-        off_h_x = off_l_x
-    if off_l_y > off_h_y:
-        off_h_y = off_l_y
-    if off_l_z > off_h_z:
-        off_h_z = off_l_z
-    if dif_l_x > dif_h_x:
-        dif_h_x = dif_l_x
-    if dif_l_y > dif_h_y:
-        dif_h_y = dif_l_y
-    if dif_l_z > dif_h_z:
-        dif_h_z = dif_l_z
+    off_h_x = max(off_h_x, off_l_x)
+    off_h_y = max(off_h_y, off_l_y)
+    off_h_z = max(off_h_z, off_l_z)
+    dif_h_x = max(dif_h_x, dif_l_x)
+    dif_h_y = max(dif_h_y, dif_l_y)
+    dif_h_z = max(dif_h_z, dif_l_z)
     sz_svol = [dif_h_x - dif_l_x, dif_h_y - dif_l_y, dif_h_z - dif_l_z]
     sz_off = [off_h_x - off_l_x, off_h_y - off_l_y, off_h_z - off_l_z]
     if (sz_svol[0] > sz_off[0]) and (sz_svol[0] > 1):
@@ -344,17 +408,22 @@ def insert_svol_tomo(svol, tomo, sub_pt, merge="max"):
         )
 
 
-# Applies a linear mapping to the input array for getting an array in the specified range
-def lin_map(array, lb=0, ub=1):
-    """Linearly rescale an array to the range [lb, ub].
+def lin_map(array: np.ndarray, lb: float = 0, ub: float = 1) -> np.ndarray:
+    """Linearly rescales an array to the range [lb, ub].
 
     Args:
-        array (numpy.ndarray): Input array to remap.
-        lb (float): Lower output bound (default 0).
-        ub (float): Upper output bound (default 1).
+        array (np.ndarray): Input array to remap.
+        lb (float): Value the minimum of array goes to (default 0).
+        ub (float): Value the maximum of array goes to (default 1).
 
     Returns:
-        numpy.ndarray: The remapped array with values in [lb, ub].
+        np.ndarray: A new array in which the minimum of array is lb
+        and its maximum ub, to rounding: a value can fall outside
+        [lb, ub] by a rounding error. For an array whose values are
+        all equal, array itself (the same object, not rescaled).
+
+    Raises:
+        ValueError: If array is empty.
     """
     a = np.max(array)
     i = np.min(array)
@@ -366,18 +435,20 @@ def lin_map(array, lb=0, ub=1):
     return m * array + c
 
 
-def wrap_angle(ang, deg=True):
+def wrap_angle(
+    ang: float | np.ndarray, deg: bool = True
+) -> float | np.ndarray:
     """Wrap an angle to the range (-180, 180] or (-pi, pi].
 
     Args:
-        ang (float | numpy.ndarray): Input angle or array of
-            angles.
+        ang (float | np.ndarray): Input angle, or an array
+            of angles.
         deg (bool): If True (default), ang is in degrees;
             otherwise in radians.
 
     Returns:
-        float | numpy.ndarray: Wrapped angle(s) in the same units
-            as the input.
+        float | np.ndarray: Wrapped angle(s) in the same units
+        as the input.
     """
     if deg:
         phase = ((-ang + 180.0) % (2.0 * 180.0) - 180.0) * -1.0
@@ -386,13 +457,19 @@ def wrap_angle(ang, deg=True):
     return phase
 
 
-def point_to_poly(point, normal=None, n_name="n_normal"):
+def point_to_poly(
+    point: Sequence[float] | np.ndarray,
+    normal: Sequence[float] | None = None,
+    n_name: str = "n_normal",
+) -> vtk.vtkPolyData:
     """Convert a single 3-D point into a one-vertex vtkPolyData.
 
     Args:
-        point (array-like): 3-tuple with point coordinates.
-        normal (array-like, optional): 3-tuple with the surface
-            normal stored as a point-data array. Defaults to None.
+        point (Sequence[float] | np.ndarray): Point coordinates as a
+            3-element vector.
+        normal (Sequence[float] | None): 3-tuple with the surface
+            normal, stored as a point-data array (it is not made the
+            active normals). None (default) stores nothing.
         n_name (str): Name for the normal array
             (default 'n_normal').
 
@@ -416,59 +493,22 @@ def point_to_poly(point, normal=None, n_name="n_normal"):
     return poly
 
 
-def density_norm(tomo, mask=None, inv=True):
-    """Normalise a tomogram to zero mean and unit standard deviation.
-
-    Normalisation formula: (I(x,y,z) - mean) / std.
-
-    Args:
-        tomo (numpy.ndarray): Input 3-D tomogram.
-        mask (numpy.ndarray, optional): Boolean mask selecting the
-            region used for statistics. None (default) uses the
-            whole tomogram.
-        inv (bool): If True (default), values are inverted
-            (multiplied by -1) before normalisation.
-
-    Returns:
-        numpy.ndarray: Normalised tomogram as float32.
-    """
-    if mask is None:
-        mask = np.ones(shape=tomo.shape, dtype=bool)
-
-    if inv:
-        hold_tomo = -1.0 * tomo
-    else:
-        hold_tomo = tomo
-
-    stat_tomo = hold_tomo[mask > 0]
-    mn, st = stat_tomo.mean(), stat_tomo.std()
-
-    tomo_out = np.zeros(shape=tomo.shape, dtype=np.float32)
-    if st > 0:
-        tomo_out = (hold_tomo - mn) / st
-    else:
-        logger.warning(
-            "density_norm: std=%s, returning zero-filled tomogram", st
-        )
-
-    return tomo_out
-
-
-def trilin_interp(x, y, z, tomogram):
+def trilin_interp(x: float, y: float, z: float, tomogram: np.ndarray) -> float:
     """Trilinear interpolation of a scalar field at a sub-voxel point.
 
     Args:
-        x (float): X coordinate (within tomogram bounds).
-        y (float): Y coordinate (within tomogram bounds).
-        z (float): Z coordinate (within tomogram bounds).
-        tomogram (numpy.ndarray): Input 3-D scalar field.
+        x (float): X coordinate, in voxels along axis 0.
+        y (float): Y coordinate, in voxels along axis 1.
+        z (float): Z coordinate, in voxels along axis 2.
+        tomogram (np.ndarray): Input 3-D scalar field.
 
     Returns:
         float: Interpolated value at (x, y, z).
 
     Raises:
         TypeError: If tomogram is not a 3-D numpy array.
-        ValueError: If any coordinate is out of bounds.
+        ValueError: If a coordinate is outside ``[0, n - 1]``, ``n``
+            being the length of its axis, or is NaN.
     """
 
     if not isinstance(tomogram, np.ndarray) or tomogram.ndim != 3:
@@ -517,21 +557,24 @@ def trilin_interp(x, y, z, tomogram):
     )
 
 
-def nn_iterp(x, y, z, tomogram):
+def nn_iterp(x: float, y: float, z: float, tomogram: np.ndarray) -> np.generic:
     """Nearest-neighbour interpolation of a scalar field at a point.
 
     Args:
-        x (float): X coordinate (within tomogram bounds).
-        y (float): Y coordinate (within tomogram bounds).
-        z (float): Z coordinate (within tomogram bounds).
-        tomogram (numpy.ndarray): Input 3-D scalar field.
+        x (float): X coordinate, in voxels along axis 0.
+        y (float): Y coordinate, in voxels along axis 1.
+        z (float): Z coordinate, in voxels along axis 2.
+        tomogram (np.ndarray): Input 3-D scalar field.
 
     Returns:
-        float: Scalar value at the nearest voxel to (x, y, z).
+        np.generic: The value of the voxel nearest to (x, y, z), a
+        NumPy scalar of the dtype of tomogram. A coordinate half way
+        between two voxels goes to the lower one.
 
     Raises:
         TypeError: If tomogram is not a 3-D numpy array.
-        ValueError: If any coordinate is out of bounds.
+        ValueError: If a coordinate is outside ``[0, n - 1]``, ``n``
+            being the length of its axis, or is NaN.
     """
 
     if not isinstance(tomogram, np.ndarray) or tomogram.ndim != 3:
@@ -571,24 +614,36 @@ def nn_iterp(x, y, z, tomogram):
     return tomogram[min_point[0], min_point[1], min_point[2]]
 
 
-def poly_threshold(poly, p_name, mode="points", low_th=None, hi_th=None):
+def poly_threshold(
+    poly: vtk.vtkPolyData,
+    p_name: str,
+    mode: str = "points",
+    low_th: float | None = None,
+    hi_th: float | None = None,
+) -> vtk.vtkPolyData:
     """Threshold a vtkPolyData by the values of a named property.
 
+    Cells are kept or dropped whole. With a point property, a cell is
+    kept when at least one of its points has a value in
+    ``[low_th, hi_th]``, bounds included.
+
     Args:
-        poly (vtk.vtkPolyData): Input polygon dataset.
+        poly (vtk.vtkPolyData): Input polygon dataset; not modified.
         p_name (str): Name of the scalar property to threshold on.
         mode (str): Whether the property belongs to 'points'
             (default) or 'cells'.
-        low_th (float, optional): Lower threshold bound. Defaults
-            to the property minimum.
-        hi_th (float, optional): Upper threshold bound. Defaults
-            to the property maximum.
+        low_th (float | None): Lower threshold bound. None (default)
+            takes the property minimum.
+        hi_th (float | None): Upper threshold bound. None (default)
+            takes the property maximum.
 
     Returns:
         vtk.vtkPolyData: Thresholded polygon dataset.
 
     Raises:
-        ValueError: If mode is invalid or p_name is not found.
+        ValueError: If mode is invalid, or p_name is not an array
+            of the point data of poly (of its cell data, when mode
+            is 'cells').
     """
 
     prop = None
@@ -638,29 +693,24 @@ def poly_threshold(poly, p_name, mode="points", low_th=None, hi_th=None):
     return surf_flt.GetOutput()
 
 
-def gen_six_connectivity_mask():
-    """Generate a 6-connectivity structuring element.
+def clean_dir(dir_path: str | os.PathLike[str]) -> None:
+    """Remove the contents of a directory while preserving it.
 
-    Returns:
-        numpy.ndarray: A (3, 3, 3) boolean array with the six
-            face-connected neighbours set to True.
-    """
-    mask = np.zeros(shape=(3, 3, 3), dtype=bool)
-    mask[1, 1, 0] = True
-    mask[0, 1, 1] = True
-    mask[1, 1, 1] = True
-    mask[2, 1, 1] = True
-    mask[1, 0, 1] = True
-    mask[1, 2, 1] = True
-    mask[1, 1, 2] = True
-    return mask
-
-
-def clean_dir(dir_path):
-    """Remove all contents of a directory while preserving it.
+    Files are unlinked and sub-directories removed with what they
+    hold. An entry whose removal fails as busy (``EBUSY``) is left in
+    place; after any other failure the entry is given the mode
+    ``S_IWRITE`` and removed with ``os.remove``. A symbolic link to a
+    directory goes that way: the link is removed and the mode of the
+    directory it points to is changed. A path that is not an existing
+    directory is ignored.
 
     Args:
-        dir_path (str | Path): Path to the directory to clean.
+        dir_path (str | os.PathLike[str]): Path to the directory to clean.
+
+    Raises:
+        OSError: If that second attempt fails too, as it does for a
+            sub-directory that is not a link: ``os.remove`` does not
+            remove directories.
     """
     for root, dirs, files in os.walk(dir_path):
         for f in files:
@@ -683,17 +733,20 @@ def clean_dir(dir_path):
                     os.remove(d_name)
 
 
-def vol_cube(vol, off=0):
+def vol_cube(vol: np.ndarray, off: int = 0) -> np.ndarray:
     """Embed a 3-D volume in a cubic array padded to its max side.
 
+    The shorter axes are centred in the cube, an odd voxel left over
+    going to the high side.
+
     Args:
-        vol (numpy.ndarray): Input 3-D array.
-        off (int): Extra padding voxels added symmetrically on all
-            sides (default 0).
+        vol (np.ndarray): Input 3-D array; not modified.
+        off (int): Extra side length, voxels (default 0); the
+            cube starts at index ``off // 2`` of the output.
 
     Returns:
-        numpy.ndarray: Cubic array with side length
-            max(vol.shape) + off.
+        np.ndarray: A new cubic array of side ``max(vol.shape) + off``
+        and of the dtype of vol, zero outside it.
 
     Raises:
         TypeError: If vol is not a 3-D numpy array.
@@ -739,104 +792,29 @@ def vol_cube(vol, off=0):
     return out_vol
 
 
-def gen_sphere_mask(shape, radius, center=None):
-    """Generate a binary spherical mask as a 3-D boolean array.
-
-    Args:
-        shape (array-like): Output array shape as (nx, ny, nz).
-        radius (float): Sphere radius in voxels.
-        center (array-like, optional): Sphere centre coordinates.
-            Defaults to the array centre.
-
-    Returns:
-        numpy.ndarray: Boolean array with True inside the sphere.
-
-    Raises:
-        ValueError: If shape or center have invalid dimensions or
-            non-positive values.
-    """
-    if not hasattr(shape, "__len__") or len(shape) != 3:
-        raise ValueError("shape must have exactly 3 elements.")
-    if shape[0] <= 0 or shape[1] <= 0 or shape[2] <= 0:
-        raise ValueError("All shape dimensions must be > 0.")
-    if center is None:
-        center = 0.5 * np.asarray(shape)
-    else:
-        if not hasattr(center, "__len__") or len(center) != 3:
-            raise ValueError("center must have exactly 3 elements.")
-        if center[0] <= 0 or center[1] <= 0 or center[2] <= 0:
-            raise ValueError("All center values must be > 0.")
-        center = np.asarray(center)
-
-    x_mat, y_mat, z_mat = np.meshgrid(
-        range(shape[0]), range(shape[1]), range(shape[2]), indexing="ij"
-    )
-    x_mat = x_mat.astype(np.float32) - center[0]
-    y_mat = y_mat.astype(np.float32) - center[1]
-    z_mat = z_mat.astype(np.float32) - center[2]
-    return x_mat * x_mat + y_mat * y_mat + z_mat * z_mat <= radius * radius
-
-
-def tomo_crop_non_zeros(tomo):
-    """Crop a tomogram to the tight bounding box of non-zero voxels.
-
-    Args:
-        tomo (numpy.ndarray): Input 3-D tomogram.
-
-    Returns:
-        numpy.ndarray: Cropped tomogram containing only non-zero
-            regions.
-    """
-    coords = np.argwhere(tomo > 0)
-    x_min, y_min, z_min = coords.min(axis=0)
-    x_max, y_max, z_max = coords.max(axis=0)
-    return tomo[x_min : x_max + 1, y_min : y_max + 1, z_min : z_max + 1]
-
-
-def connectivity_analysis(tomo, th, connectivity=None):
-    """Remove connected components smaller than a size threshold.
-
-    Args:
-        tomo (numpy.ndarray): Input 3-D binary (or positive)
-            tomogram.
-        th (int): Minimum voxel count for a region to be kept.
-        connectivity (int, optional): Passed to
-            skimage.measure.label. Defaults to None (full).
-
-    Returns:
-        numpy.ndarray: Integer array where voxel values equal the
-            size of their connected region (0 for removed).
-    """
-    tomo_mb, num_lbls = skimage.measure.label(
-        tomo > 0, connectivity=connectivity, return_num=True
-    )
-    tomo_sz = np.zeros(shape=tomo_mb.shape, dtype=np.int32)
-    for lbl in range(1, num_lbls + 1):
-        ids = tomo_mb == lbl
-        feat_sz = ids.sum()
-        if feat_sz >= th:
-            tomo_sz[ids] = feat_sz
-    return tomo_sz
-
-
 MAX_TRIES_EXP = int(1e6)
 
 
-def gen_bounded_exp(mean, lb, ub):
+def gen_bounded_exp(mean: float, lb: float, ub: float) -> float:
     """Draw a random number from a bounded exponential distribution.
+
+    Draws from the NumPy global generator (``np.random``) are repeated
+    until one falls within the bounds.
 
     Args:
         mean (float): Mean of the underlying exponential
             distribution (1/lambda).
-        lb (float): Lower bound for acceptance.
-        ub (float): Upper bound for acceptance.
+        lb (float): Lower bound for acceptance, included.
+        ub (float): Upper bound for acceptance, included.
 
     Returns:
         float: A sampled value in [lb, ub].
 
     Raises:
-        RuntimeError: If a valid sample is not drawn within
-            MAX_TRIES_EXP attempts.
+        RuntimeError: If none of the first
+            ``MAX_TRIES_EXP - 1`` draws falls in [lb, ub]
+            (``MAX_TRIES_EXP`` is 10**6). One more draw is then made,
+            and it is not accepted whatever its value.
     """
     hold = np.random.exponential(scale=mean)
     count = 1
@@ -844,6 +822,8 @@ def gen_bounded_exp(mean, lb, ub):
         hold = np.random.exponential(scale=mean)
         count += 1
     if count >= MAX_TRIES_EXP:
-        raise RuntimeError
-    else:
-        return hold
+        raise RuntimeError(
+            f"the exponential of mean {mean} has no accepted draw in "
+            f"[{lb}, {ub}] after {MAX_TRIES_EXP} draws"
+        )
+    return hold

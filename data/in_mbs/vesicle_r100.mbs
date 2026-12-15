@@ -1,0 +1,50 @@
+# Atomistic POPC vesicle, r = 100 A: the annotated reference for the
+# MB_LIPID_* keys. MB_TYPE = lipid_sphere is an analytic sphere handled by
+# sample/membranes/lipids.py: the signed distance to the mid-surface is closed
+# form, d(x) = |x - c| - R (negative inside), gridded on the VOI grid.
+MB_TYPE = lipid_sphere
+# The centre is fixed, here the centre of the 360 A cube of
+# config/minimal_vesicle.yaml (36 voxels at 10 A): if voi_shape or
+# v_size changes, check that the vesicle still lies inside the volume
+# (docker/smoke_scene.yaml keeps this centre in a 480 x 480 x 360 A
+# volume, where the vesicle is inside but off-centre).
+MB_CENTER_A = (180.0, 180.0, 180.0)   # A, VOI frame (voxel 0 centre = 0 A)
+MB_RADIUS_A = 100.0                   # A, mid-surface radius
+
+# Conformer ensemble: templates <MB_LIPID_CODE>001..<MB_LIPID_CODE>NNN of
+# data/templates/registry.yaml, read for placement from the PDB below (relative
+# to folders.input).
+MB_LIPID_CODE = popc_c
+MB_LIPID_N_CONFORMERS = 200
+MB_LIPID_ENSEMBLE = templates/membranes/popc_charmm36_ensemble.pdb
+
+# Placement parameters (defaults of polnet/sample/membranes/ when omitted):
+# monolayer offset D_PP/2, pivotal sampling depth, area per lipid.
+MB_LIPID_OFFSET_A = 19.55
+MB_LIPID_DEPTH_A = 15.133
+MB_LIPID_AREA_A2 = 64.0
+
+# Band |d| <= d_max (collision, label and solvent footprint): derived from the
+# ensemble (offset + heavy-atom reach beyond the phosphorus).
+
+# Lipid packing (conformer selection in context + rigid-body relaxation) is ON
+# by default, on the GPU when Warp and a CUDA device are available
+# (MB_LIPID_PACKING_BACKEND = auto), tiled by blocks only above the GPU cap
+# (MB_LIPID_TILING = auto). MB_LIPID_PACKING = off is the comparison mode: one
+# random conformer and azimuth per site, no steric check (see
+# vesicle_r200_unpacked.mbs). Optional keys (defaults shown; see
+# docs/user_guide/configuration.md, "Lipid packing"):
+# MB_LIPID_PACKING = on
+# MB_LIPID_PACKING_BACKEND = auto
+# MB_LIPID_FIELD_BACKEND = auto                         # the distance field's backend; absent, the packing's
+# MB_LIPID_PACKING_K = 100                              # candidates per site
+# MB_LIPID_PACKING_SCHEDULE = ((4.0, 60), (3.5, 60), (3.0, 180))   # (r_c A, iterations)
+# MB_LIPID_PACKING_TILT_MAX_DEG = 20.0
+# MB_LIPID_PACKING_SWAP_EVERY = 30                      # 0 disables the conformer swaps
+# MB_LIPID_PACKING_SWAP_FRAC = 0.15
+# MB_LIPID_PACKING_NORMAL_A = 2.0                       # 0 pins P exactly on d = +/-offset
+# MB_LIPID_PACKING_MAX_LIPIDS = 100000 (CPU) / 3000000 (GPU)   # larger membranes are left unpacked
+# MB_LIPID_PACKING_WORKERS = -1                         # threads (-1: every core); does not change the result
+# MB_LIPID_TILING = auto                                # by blocks only above the GPU cap
+# MB_LIPID_TILE_SEAM_DITHER = 60.0                      # A; the seam dither of the tiled selection (0 = off)
+# MB_LIPID_TILE_ORDER = sequential                      # or redblack (the multi-device order)

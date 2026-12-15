@@ -11,11 +11,9 @@
 MB_TYPE = curvatubes
 
 # ---- Common membrane bilayer parameters ----
-MB_LAYER_S_RG = (0.5, 2)          # Gaussian sigma for each layer (A)
 MB_THICK_RG = (25, 35)            # Bilayer thickness range (A)
-MB_OCC_RG = (0.001, 0.003)        # Target occupancy (unused for curvatubes)
-MB_OVER_TOL = 0                    # Overlap tolerance
-MB_DEN_CF_RG = (0.3, 0.5)         # Density contrast factor range
+MB_OCC_RG = (0.001, 0.003)        # No effect in a run (one membrane per .mbs file); leave the default
+MB_OVER_TOL = 0                    # No effect in a run; leave the default
 
 # ---- Curvatubes parameterisation ----
 # Choose 'polynomial' for raw curvature coefficients or
@@ -23,19 +21,19 @@ MB_DEN_CF_RG = (0.3, 0.5)         # Density contrast factor range
 CT_PARAMETERIZATION = polynomial
 
 # ---- Phase-field parameters ----
-CT_EPS = 0.15                      # Diffuse interface width (epsilon)
-CT_DELTA_X = 0.03                  # Mathematical length per pixel
+CT_EPS = 0.02                      # Diffuse interface width (epsilon)
+CT_DELTA_X = 0.003                  # Mathematical length per pixel
 CT_XI = 1e-6                       # Regularisation parameter
-CT_M0 = -0.5                       # Average mass level (-1 to 1)
+CT_M0 = -0.313                       # Average mass level (-1 to 1)
 
 # ---- Optimisation ----
 CT_OPTIM_METHOD = adam              # 'adam' or 'bfgs'
-CT_FLOW_TYPE = averm0               # 'L2', 'averm0', or 'cons'
+CT_FLOW_TYPE = cons               # 'L2', 'averm0', or 'cons'
 CT_MODE = periodic                  # 'periodic' or 'replicate'
 CT_MAXEVAL = 6000                   # Maximum evaluations (recommended: 6000)
 CT_INFORM_EVERY = 500               # Log progress every N evals (0 = off)
-CT_LR = 0.05                       # Learning rate
-CT_SIGMA_BLUR = 1.0                # Gaussian blur sigma (pixels)
+CT_LR = 0.001                       # Learning rate
+CT_SIGMA_BLUR = 3.0                # Gaussian blur sigma (pixels)
 
 # ---- Random initialisation ----
 # Fraction of +1 pixels.  Defaults to (1 + M0)/2 when omitted,
@@ -45,14 +43,15 @@ CT_SIGMA_BLUR = 1.0                # Gaussian blur sigma (pixels)
 # ---- Polynomial coefficients ----
 # F(S) = integral { a20*k1^2 + a11*k1*k2 + a02*k2^2
 #                  + b10*k1 + b01*k2 + c } dH^2
-# The defaults below give a Willmore-like energy that
-# penalises bending and produces smooth membrane surfaces.
+# The values below are not the defaults: those are CT_A20 = CT_A02 = 1
+# and the others 0, a Willmore-like energy that penalises bending (see
+# docs/user_guide/configuration.md, the curvatubes keys).
 CT_A20 = 1.0
-CT_A11 = 0.0
-CT_A02 = 1.0
-CT_B10 = 0.0
-CT_B01 = 0.0
-CT_C = 0.0
+CT_A11 = 1.629
+CT_A02 = 0.962
+CT_B10 = -7.9
+CT_B01 = -11.994
+CT_C = 15.806
 
 # ---- Helfrich parameters (used when CT_PARAMETERIZATION = helfrich) ----
 # F_H = integral { kappa_b/2 * (H - H0)^2 + kappa_G * K } dA
@@ -62,7 +61,7 @@ CT_C = 0.0
 
 # ---- Adam-specific (optional) ----
 # CT_BETAS = (0.9, 0.999)
-# CT_EPS_ADAM = 1e-8
+# CT_EPS_ADAM = 0.01
 # CT_WEIGHT_DECAY = 0.0
 # CT_AMSGRAD = False
 
@@ -70,3 +69,11 @@ CT_C = 0.0
 # CT_BFGS_MAX_ITER = 20
 # CT_HISTORY_SIZE = 100
 # CT_LINE_SEARCH_FN = strong_wolfe
+
+# ---- Atomistic lipids (every membrane is a lipid membrane) ----
+MB_LIPID_CODE = popc_c
+MB_LIPID_N_CONFORMERS = 200
+MB_LIPID_ENSEMBLE = templates/membranes/popc_charmm36_ensemble.pdb
+MB_LIPID_OFFSET_A = 19.55
+MB_LIPID_DEPTH_A = 15.133
+MB_LIPID_AREA_A2 = 64.0

@@ -1,0 +1,12 @@
+# WARNING: template under review. Not used in the example configurations.
+# The registry marks the membrane frame of pdb_mb_5ide as needs_review, and
+# the 5IDE model is a skeleton: it holds only the backbone atoms N, CA, C and
+# O, without side chains. Do not take this template as validated; see
+# data/templates/PROVENANCE.md.
+MMER_ID = pdb_mb_5ide
+MMER_ISO = .046
+PMER_L = 1.2 # Number of times wrt MMER diameters
+PMER_OCC = 1 # %
+PMER_L_MAX = 3000
+PMER_OVER_TOL = 0.1
+PMER_REVERSE_NORMALS = True

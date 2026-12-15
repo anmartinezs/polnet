@@ -2,6 +2,8 @@
 # and execution on Linux/macOS).  Windows users cloning the repo will
 # get LF endings regardless of core.autocrlf.
 *.sh text eol=lf
+# The Dockerfile's RUN lines are shell, joined by line continuations.
+Dockerfile text eol=lf
 
 # Mark Markdown and YAML as text (normalise line endings on commit).
 *.md text diff=markdown
@@ -11,9 +13,12 @@
 
 # Binary data files — do not diff or merge.
 *.mrc binary
-*.pns binary
-*.pms binary
-*.mbs binary
-*.flms binary
-*.hns binary
-*.tem binary
+
+# Plain-text parameter files: diff, merge and normalise to LF, so that
+# every change to a model file shows in diffs and reviews.
+*.flms text eol=lf
+*.mbs text eol=lf
+*.pns text eol=lf
+*.pms text eol=lf
+*.hns text eol=lf
+*.tem text eol=lf

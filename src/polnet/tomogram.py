@@ -1,19 +1,24 @@
-"""Synthetic tomogram lifecycle orchestrator.
+"""Single-tomogram sample-stage orchestrator.
 
-Encapsulates the full single-tomogram pipeline: sample geometry
-generation, TEM simulation, and structured output writing.  Used
-as the primary execution unit in
-:func:`polnet.pipeline.gen_tomos`.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
+:class:`SynthTomo` builds one tomogram's synthetic sample from its
+``.mbs``/``.flms``/``.pns``/``.pms`` files and writes its outputs
+(VTPs, band fields, motif table, sidecar, optional text export). It
+is the execution unit of :func:`polnet.pipeline.gen_tomos`.
 """
 
 import shutil
 import time
 from pathlib import Path
 
+from . import __version__
+from .config_keys import (
+    missing_key_names_file,
+    warn_keys_without_effect,
+    warn_unknown_model_keys,
+)
 from .logging_conf import _LOGGER as logger
+from .motifs import sidecar as motif_sidecar
+from .motifs import table as motif_table
 from .sample import (
     FlmsFile,
     MbFile,
@@ -21,52 +26,82 @@ from .sample import (
     PnFile,
     SyntheticSample,
 )
-from .tem import (
-    TEM,
-    TEMFile,
-)
+from .sample.membranes.mb_factory import reject_mesh_only_mb_schema
+from .templates.registry import Registry
 from .utils import lio
+from .utils.utils import git_sha
 
 
 class SynthTomo:
-    """A single synthetic tomogram.
+    """The sample stage of one synthetic tomogram.
 
-    Owns the full lifecycle: sample generation -> TEM simulation -> output.
+    :meth:`generate_sample` builds the sample and :meth:`save` writes its
+    outputs (VTPs, band fields, motif Parquet table, sidecar JSON and,
+    optionally, the text export). The class seeds no global generator
+    itself. All arguments are keyword-only.
 
     Args:
-        index: Tomogram index (1-based), used in output filenames.
-        mbs_file_list: Relative paths to membrane .mbs config files.
-        flms_file_list: Relative paths to helix .flms config files.
-        pns_file_list: Relative paths to cytosolic protein .pns config files.
-        pms_file_list: Relative paths to membrane protein .pms config files.
-        tem_file_path: Absolute path to the .tem config file, or None to skip TEM.
-        data_path: Absolute path to the input data directory.
-        tomo_dir: Absolute path to this tomogram's output directory.
-        shape: VOI shape (X, Y, Z) in voxels.
-        v_size: Voxel size in Angstroms.
-        offset: VOI offset in voxels.
+        index (int): Tomogram index (1-based in
+            :func:`~polnet.pipeline.gen_tomos`), written zero-padded to
+            three digits in the output file names and mixed into the seed
+            of each lipid placement.
+        mbs_file_list (list[str]): The membrane ``.mbs`` files, relative
+            to ``data_path``.
+        flms_file_list (list[str]): The filament ``.flms`` files, relative
+            to ``data_path``.
+        pns_file_list (list[str]): The cytosolic protein ``.pns`` files,
+            relative to ``data_path``.
+        pms_file_list (list[str]): The membrane protein ``.pms`` files,
+            relative to ``data_path``.
+        data_path (Path): The input data directory.
+        tomo_dir (Path): This tomogram's output directory; :meth:`save`
+            creates it.
+        shape (list[int]): VOI shape ``[X, Y, Z]`` in voxels. It must be a
+            list (a tuple is refused) of three ``int``.
+        v_size (float): Voxel size in A, a positive ``float`` (an ``int``
+            is refused).
+        offset (list[int]): Border in voxels, per axis, excluded from the
+            VOI at both ends of that axis. It must be a list of length 3;
+            its elements are not checked.
+        registry (Registry): Loaded template registry, passed to every
+            ``add_*`` call of the sample and read for the sidecar's
+            ``templates`` block.
+        seed (int | None): ``global.seed``, passed to the lipid placement
+            and recorded in the sidecar; ``None`` in an unseeded run.
+        export_csv (bool): Also write the tab-separated
+            ``tomo_NNN_motif_list.csv`` text export in :meth:`save`.
+        reported_keys (set | None): The ``(file, key)`` pairs of the
+            unknown keys already reported in this run, shared by its
+            tomograms (:func:`~polnet.pipeline.gen_tomos` gives every
+            tomogram the same set), so that a key of a file is
+            reported once per run and not once per tomogram. ``None``
+            starts an empty set of this tomogram's own.
 
     Raises:
-        TypeError: If any of the arguments are of the wrong type or have invalid values.
+        TypeError: If ``data_path`` or ``tomo_dir`` is not a ``Path``, if
+            ``shape`` is not a list of three ``int``, if ``v_size`` is not
+            a ``float`` greater than zero (``NaN`` is refused), or if
+            ``offset`` is not a list of length 3.
     """
 
     def __init__(
         self,
         *,
         index: int,
-        mbs_file_list: list,
-        flms_file_list: list,
-        pns_file_list: list,
-        pms_file_list: list,
-        tem_file_path: Path | None,
+        mbs_file_list: list[str],
+        flms_file_list: list[str],
+        pns_file_list: list[str],
+        pms_file_list: list[str],
         data_path: Path,
         tomo_dir: Path,
-        shape: tuple,
+        shape: list[int],
         v_size: float,
-        offset: tuple,
-    ):
-        if tem_file_path is not None and not isinstance(tem_file_path, Path):
-            raise TypeError("tem_file_path must be a Path object or None")
+        offset: list[int],
+        registry: Registry,
+        seed: int | None = None,
+        export_csv: bool = False,
+        reported_keys: set | None = None,
+    ) -> None:
         if not isinstance(data_path, Path):
             raise TypeError("data_path must be a Path object")
         if not isinstance(tomo_dir, Path):
@@ -82,30 +117,30 @@ class SynthTomo:
         if not isinstance(offset, list) or len(offset) != 3:
             raise TypeError("offset must be a list of 3 integers")
 
-        self._id = index
-        self._mbs_files = mbs_file_list
-        self._flms_files = flms_file_list
-        self._pns_files = pns_file_list
-        self._pms_files = pms_file_list
-        self._tem_file_path = tem_file_path
-        self._sample = None
-        self._temic = None
-        self._snr = None
-        self._data_path = data_path
-        self._tomo_dir = tomo_dir
-        self._shape = shape
-        self._v_size = v_size
-        self._offset = offset
+        self._id: int = index
+        self._mbs_files: list[str] = mbs_file_list
+        self._flms_files: list[str] = flms_file_list
+        self._pns_files: list[str] = pns_file_list
+        self._pms_files: list[str] = pms_file_list
+        self._data_path: Path = data_path
+        self._tomo_dir: Path = tomo_dir
+        self._shape: list[int] = shape
+        self._v_size: float = v_size
+        self._offset: list[int] = offset
+        self._seed: int | None = seed
+        self._registry: Registry = registry
+        self._export_csv: bool = export_csv
+        self._reported_keys: set = (
+            set() if reported_keys is None else reported_keys
+        )
+        self._sample: SyntheticSample | None = None
 
     def reset(self) -> None:
-        """Reset the synthetic tomogram by clearing the sample and TEM simulation results.
+        """Drop the generated sample and delete the output directory.
 
-        Returns:
-            None
+        ``tomo_dir`` is removed with everything in it, when it exists.
         """
         self._sample = None
-        self._temic = None
-        self._snr = None
         if self._tomo_dir.exists() and self._tomo_dir.is_dir():
             shutil.rmtree(self._tomo_dir)
             logger.info("Output directory %s cleared.", self._tomo_dir)
@@ -113,8 +148,35 @@ class SynthTomo:
     def generate_sample(self) -> None:
         """Build the synthetic sample.
 
+        Adds, in this order and each list in its own order, the lipid
+        membranes (``.mbs``), the filament networks (``.flms``), the
+        cytosolic proteins (``.pns``) and the membrane proteins
+        (``.pms``), then drops the lipids the membrane proteins displace.
+        Both kinds of protein are placed with ``surf_dec=0.9``,
+        ``mmer_tries=20`` and ``pmer_tries=100``. What the ``add_*``
+        methods of the sample raise is not caught. A key of a file that
+        no stage reads is logged as a warning when the file is loaded
+        (:func:`~polnet.config_keys.warn_unknown_model_keys`), unless an
+        earlier tomogram of the run has reported it, and the run goes on.
+        The same holds for ``MB_OCC_RG`` and ``MB_OVER_TOL`` set to a
+        value other than their default in an ``.mbs`` file: they change
+        nothing here (:func:`~polnet.config_keys.warn_keys_without_effect`).
+
         Raises:
-            RuntimeError: If the sample has already been generated.
+            RuntimeError: If this object holds a sample already: an earlier
+                call created one, also when it failed afterwards, and
+                :meth:`reset` was not called since.
+            ValueError: If a listed file does not have its loader's
+                extension, if an ``.mbs`` is not an atomistic lipid
+                membrane (``mb_factory.reject_mesh_only_mb_schema``), or
+                if every draw of a membrane misses the VOI
+                (:data:`polnet.sample.sample.MAX_MISSED_DRAWS`); the
+                message names the ``.mbs`` file.
+            FileNotFoundError: If a listed file does not exist.
+            KeyError: If a listed file lacks a key its stage requires
+                (``MMER_ISO`` in a ``.pns``, ``HX_PMER_OCC`` in a
+                ``.flms``); the message names the file and the key
+                (:func:`~polnet.config_keys.missing_key_names_file`).
         """
 
         if self._sample is not None:
@@ -135,7 +197,24 @@ class SynthTomo:
             mb_file = MbFile()
             mb_params = mb_file.load(mb_file_apath)
 
-            self._sample.add_set_membranes(params=mb_params, max_mbtries=10)
+            # Every membrane is an atomistic lipid membrane: a
+            # mesh-only .mbs is refused.
+            reject_mesh_only_mb_schema(mb_params)
+            warn_unknown_model_keys(
+                mb_file_apath, mb_params, self._reported_keys
+            )
+            warn_keys_without_effect(
+                mb_file_apath, mb_params, self._reported_keys
+            )
+            with missing_key_names_file(mb_file_apath, mb_params):
+                self._sample.add_set_lipid_membranes(
+                    params=mb_params,
+                    registry=self._registry,
+                    data_path=self._data_path,
+                    tomo_index=self._id,
+                    seed=self._seed,
+                    mbs_path=mb_file_apath,
+                )
 
         logger.info(
             "Membranes added. Adding helicoidal networks to the sample."
@@ -145,189 +224,249 @@ class SynthTomo:
             flms_file_apath = self._data_path / flms_file_rpath
             flms_file = FlmsFile()
             flms_params = flms_file.load(flms_file_apath)
+            warn_unknown_model_keys(
+                flms_file_apath, flms_params, self._reported_keys
+            )
 
-            self._sample.add_helicoidal_network(params=flms_params)
+            with missing_key_names_file(flms_file_apath, flms_params):
+                self._sample.add_helicoidal_network(
+                    params=flms_params,
+                    registry=self._registry,
+                    data_path=self._data_path,
+                )
 
         logger.info(
-            "Helicoidal networks added. Adding cytosolic proteins to the sample."
+            "Helicoidal networks added. Adding cytosolic proteins "
+            "to the sample."
         )
 
         for pn_file_rpath in self._pns_files:
             pn_file_apath = self._data_path / pn_file_rpath
             pn_file = PnFile()
             pn_params = pn_file.load(pn_file_apath)
-
-            self._sample.add_set_cproteins(
-                params=pn_params,
-                data_path=self._data_path,
-                surf_dec=0.9,
-                mmer_tries=20,
-                pmer_tries=100,
+            warn_unknown_model_keys(
+                pn_file_apath, pn_params, self._reported_keys
             )
 
+            with missing_key_names_file(pn_file_apath, pn_params):
+                self._sample.add_set_cproteins(
+                    params=pn_params,
+                    registry=self._registry,
+                    surf_dec=0.9,
+                    mmer_tries=20,
+                    pmer_tries=100,
+                )
+
         logger.info(
-            "Cytosolic proteins added. Adding membrane-bound proteins to the sample."
+            "Cytosolic proteins added. Adding membrane-bound proteins "
+            "to the sample."
         )
 
         for pm_file_rpath in self._pms_files:
             pm_file_apath = self._data_path / pm_file_rpath
             pm_file = PmFile()
             pm_params = pm_file.load(pm_file_apath)
-
-            self._sample.add_set_mb_proteins(
-                params=pm_params,
-                data_path=self._data_path,
-                surf_dec=0.9,
-                mmer_tries=20,
-                pmer_tries=100,
+            warn_unknown_model_keys(
+                pm_file_apath, pm_params, self._reported_keys
             )
+
+            with missing_key_names_file(pm_file_apath, pm_params):
+                self._sample.add_set_mb_proteins(
+                    params=pm_params,
+                    registry=self._registry,
+                    surf_dec=0.9,
+                    mmer_tries=20,
+                    pmer_tries=100,
+                )
+
+        # One pass over every membrane protein placed above: drop the
+        # lipids they displace.
+        self._sample.remove_displaced_lipids(registry=self._registry)
 
         toc = time.time()
         logger.info("Synthetic sample generated in %.2f seconds.", toc - tic)
 
-    def simulate_tem(self) -> None:
-        """Simulate TEM imaging and reconstruct the tomogram.
-
-        Requires that the sample has already been generated.
-        Skips TEM simulation if no TEM config file was provided.
-        """
-        if self._sample is None:
-            raise RuntimeError("Sample has not been generated yet.")
-        if self._tem_file_path is None:
-            logger.warning(
-                "No TEM config file provided. Skipping TEM simulation."
-            )
-            return
-
-        self._tomo_dir.mkdir(parents=True, exist_ok=True)
-
-        self._temic = TEM(self._tomo_dir / "tem")
-        tem_file = TEMFile()
-        tem_params = tem_file.load(self._tem_file_path)
-
-        self._snr = self._temic.simulate(
-            density=self._sample.density,
-            tem_params=tem_params,
-            v_size=self._sample.v_size,
-        )
-
-        logger.info("TEM simulation complete (SNR=%s).", self._snr)
-
     def save(self) -> None:
-        """Write all output files to tomo_dir.
+        """Write the output files of the sample to ``tomo_dir``.
 
-        Outputs: density MRC, labels MRC, poly VTP, skel VTP, motif_list.csv.
-        If TEM was run: micrographs MRC and reconstruction MRC (with SNR tag).
+        Creates the directory when missing and writes, in this order
+        (``NNN`` the tomogram index and ``EEE`` a membrane's entity id,
+        both zero-padded to three digits):
+
+        * ``tomo_NNN_poly_den.vtp``, ``tomo_NNN_poly_skel.vtp`` and
+          ``tomo_NNN_mbs.vtp``, each only when the sample holds that
+          polydata (a missing one of the first two is logged as a warning);
+        * ``tomo_NNN_band_EEE.mrc``, the distance field of each lipid
+          membrane, the first time the sample is saved;
+        * ``tomo_NNN_motifs.parquet``, the motif table (see
+          :func:`~polnet.motifs.table.write_parquet` for its layout);
+        * ``tomo_NNN_sidecar.json``;
+        * ``tomo_NNN_motif_list.csv``, the tab-separated text export, when
+          ``export_csv`` was set at construction. It is written from the
+          Parquet file read back, not from the in-memory motif array, so
+          it holds the stored values (float32 rounding included).
+
+        Raises:
+            AttributeError: If there is no sample (:meth:`generate_sample`
+                not called, or :meth:`reset` called since); the directory
+                is created all the same.
         """
 
         output_folder = self._tomo_dir
-        if output_folder is None or not isinstance(output_folder, Path):
-            raise TypeError("output_folder must be a Path object.")
         output_folder.mkdir(parents=True, exist_ok=True)
 
-        self._save_motif_list()
-
-        den_path = output_folder / f"tomo_{self._id:03d}_den.mrc"
-        lio.write_mrc(
-            self._sample.density,
-            den_path,
-            v_size=self._sample.v_size,
-        )
-
-        lbl_path = output_folder / f"tomo_{self._id:03d}_lbl.mrc"
-        lio.write_mrc(
-            self._sample.labels,
-            lbl_path,
-            v_size=self._sample.v_size,
-        )
-
         if self._sample.poly_vtp is not None:
-            poly_den_path = output_folder / f"tomo_{self._id:03d}_poly_den.vtp"
             lio.save_vtp(
                 self._sample.poly_vtp,
-                poly_den_path,
+                output_folder / f"tomo_{self._id:03d}_poly_den.vtp",
             )
         else:
             logger.warning("No poly_vtp data to save.")
 
         if self._sample.skel_vtp is not None:
-            poly_skel_path = (
-                output_folder / f"tomo_{self._id:03d}_poly_skel.vtp"
-            )
             lio.save_vtp(
                 self._sample.skel_vtp,
-                poly_skel_path,
+                output_folder / f"tomo_{self._id:03d}_poly_skel.vtp",
             )
         else:
             logger.warning("No skel_vtp data to save.")
 
-        if self._temic is not None:
-            snr_tag = f"_snr{self._snr}" if self._snr is not None else ""
-            tem_dir = self._tomo_dir / "tem"
+        if self._sample.mbs_vtp is not None:
+            lio.save_vtp(
+                self._sample.mbs_vtp,
+                output_folder / f"tomo_{self._id:03d}_mbs.vtp",
+            )
 
-            mics_src = tem_dir / "out_micrographs.mrc"
-            if mics_src.exists():
-                mics_dst = (
-                    output_folder / f"tomo_{self._id:03d}_mics{snr_tag}.mrc"
-                )
-                shutil.copyfile(mics_src, mics_dst)
-            else:
-                logger.warning(
-                    "Micrographs file not found in TEM working directory."
-                )
+        self._write_band_fields(output_folder)
 
-            rec_src = tem_dir / "out_rec3d.mrc"
-            if rec_src.exists():
-                rec_dst = (
-                    output_folder / f"tomo_{self._id:03d}_rec{snr_tag}.mrc"
-                )
-                shutil.copyfile(rec_src, rec_dst)
-            else:
-                logger.warning(
-                    "Reconstruction file not found in TEM working directory."
-                )
+        label_registry, templates = self._build_templates_and_registry()
 
-    def _save_motif_list(self) -> None:
-        """Save per-monomer ground truth to a tab-separated CSV file.
-
-        Columns: Type, Label, Code, Polymer, X, Y, Z, Q1, Q2, Q3, Q4
-        """
-        motifs = self._sample.motifs
-        if len(motifs) == 0:
-            logger.warning("No motifs to save.")
-            return
-
-        out_file = self._tomo_dir / f"tomo_{self._id:03d}_motif_list.csv"
-        header = "\t".join(motifs.dtype.names)
-
-        with open(out_file, "w", newline="", encoding="utf-8") as f:
-            f.write(header + "\n")
-            for row in motifs:
-                values = [
-                    row["type"],
-                    str(row["label"]),
-                    row["code"],
-                    str(row["polymer"]),
-                    f"{row['x']:.8g}",
-                    f"{row['y']:.8g}",
-                    f"{row['z']:.8g}",
-                    f"{row['q1']:.8g}",
-                    f"{row['q2']:.8g}",
-                    f"{row['q3']:.8g}",
-                    f"{row['q4']:.8g}",
-                ]
-                f.write("\t".join(values) + "\n")
-
-        logger.info(
-            "Motif list (%d entries) saved to %s", len(motifs), out_file
+        parquet_path = output_folder / f"tomo_{self._id:03d}_motifs.parquet"
+        motif_table.write_parquet(
+            parquet_path, self._sample.motifs, label_registry
         )
 
-    def print_summary(self) -> None:
-        """Show a summary of the synthetic sample.
+        sidecar_path = output_folder / f"tomo_{self._id:03d}_sidecar.json"
+        motif_sidecar.write_sidecar(
+            sidecar_path, self._build_sidecar(templates)
+        )
+
+        if self._export_csv:
+            motifs, stored_registry = motif_table.read_parquet(parquet_path)
+            csv_path = output_folder / f"tomo_{self._id:03d}_motif_list.csv"
+            motif_table.write_text_export(csv_path, motifs, stored_registry)
+
+        logger.info("Outputs saved to %s", output_folder)
+
+    def _write_band_fields(self, output_folder: Path) -> None:
+        """Write each lipid membrane's distance field as a band ``.mrc``.
+
+        The sample stage keeps the field under the entry's private
+        ``_distance`` key (``(nx, ny, nz)`` float32, VOI frame at the
+        construction voxel); it is written as
+        ``tomo_NNN_band_EEE.mrc`` (``lio.write_mrc``, same convention as
+        every other volume), the key is dropped and the filename is
+        recorded in ``geometry["field"]`` for the render and for the
+        label registry entry that carries the same block. The key is
+        dropped from the sample's own entry, so a second call writes no
+        file for that membrane.
+        """
+        for entry in self._sample.membranes:
+            field = entry.pop("_distance", None)
+            if field is None:
+                continue
+            name = f"tomo_{self._id:03d}_band_{int(entry['entity']):03d}.mrc"
+            lio.write_mrc(field, output_folder / name, v_size=self._v_size)
+            # the same geometry dict object is shared with the label
+            # registry entry (``lipid.geometry``), so both name it
+            entry["geometry"]["field"] = name
+
+    def _build_templates_and_registry(
+        self,
+    ) -> tuple[list[dict], dict[str, str]]:
+        """Build the table's ``label_registry`` and the sidecar ``templates``.
+
+        Every rigid entry of ``sample.label_registry`` already
+        carries the ``template`` code the sample stage stamped it
+        from, and every lipid entry its ``templates`` codes (one per
+        conformer); this method resolves those codes against
+        ``self._registry`` to build the ``templates`` block.
 
         Returns:
-            None
+            tuple[list[dict], dict[str, str]]: ``(label_registry,
+            templates)``, where ``label_registry`` holds a shallow copy of
+            every entry of the sample's registry and ``templates`` maps
+            each distinct template code used to its
+            ``registry.entry_hash(code)``.
+
+        Raises:
+            KeyError: If an entry's template code is not in
+                ``self._registry``. The code came from a loader that
+                resolved it moments earlier, so this signals a bug,
+                not a configuration error.
+            ValueError: If an entry's ``kind`` is neither rigid nor lipid.
         """
+        registry = self._registry
+
+        label_registry = []
+        templates = {}
+        for entry in self._sample.label_registry:
+            entry = dict(entry)
+            if entry["kind"] == motif_table.KIND_RIGID:
+                codes = [entry["template"]]
+            elif entry["kind"] == motif_table.KIND_LIPID:
+                # One conformer template per ``monomer`` value.
+                codes = list(entry["templates"])
+            else:
+                raise ValueError(
+                    f"label {entry['label']}: unknown entity kind "
+                    f"{entry['kind']!r}"
+                )
+            for code in codes:
+                if code not in registry:
+                    raise KeyError(
+                        f"label {entry['label']}: template {code!r} "
+                        "is not in the registry"
+                    )
+                if code not in templates:
+                    templates[code] = registry.entry_hash(code)
+            label_registry.append(entry)
+        return label_registry, templates
+
+    def _build_sidecar(self, templates: dict) -> dict:
+        """Build the sidecar dict.
+
+        Args:
+            templates (dict): The ``templates`` block, as returned
+                by :meth:`_build_templates_and_registry`.
+
+        Returns:
+            dict: The sidecar contents: ``schema_version``, ``polnet``
+            (``version`` and ``git_sha``), ``seed``, ``extent_A`` (the
+            shape times the voxel size, per axis), ``templates``,
+            ``membranes`` (the sample's entries, each with the ``vtp``
+            filename added).
+        """
+        shape = self._shape
+        membranes = [
+            {**entry, "vtp": f"tomo_{self._id:03d}_mbs.vtp"}
+            for entry in self._sample.membranes
+        ]
+        sidecar = {
+            "schema_version": motif_table.SCHEMA_VERSION,
+            "polnet": {
+                "version": __version__,
+                "git_sha": git_sha(Path(__file__).parent),
+            },
+            "seed": self._seed,
+            "extent_A": [s * self._v_size for s in shape],
+            "templates": templates,
+            "membranes": membranes,
+        }
+        return sidecar
+
+    def print_summary(self) -> None:
+        """Log the summary of the sample, or an error when there is none."""
         if self._sample is None:
             logger.error("No sample generated yet.")
             return

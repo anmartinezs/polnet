@@ -1,25 +1,24 @@
 """Factory for helical filament networks.
 
-:class:`FlmsFactory` instantiates the correct fiber unit,
-parameter generator, and network class (microtubule ``"mt"`` or
-actin ``"actin"``) from a parsed ``.flms`` configuration dict.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
+Defines :class:`FlmsFactory`, which picks the repeat units, the
+parameter generator and the network class of a microtubule (``"mt"``)
+or actin (``"actin"``) build from a parsed ``.flms`` configuration
+dict. Each repeat unit is wrapped in a :class:`UnitSpec`, which is
+also importable from here (it is defined in :mod:`.unit_spec`).
 """
 
-from .fiber_unit import (
-    FiberUnitSDimer,
-    MTUnit,
-)
-from .flms_gen import (
-    FlmsParamGen,
-    HxParamGenBranched,
-)
-from .flms_network import (
-    NetHelixFiber,
-    NetHelixFiberB,
-)
+from typing import TYPE_CHECKING, Any
+
+from .actin import create_actin, reject_legacy_actin_schema
+from .mt import create_mt, reject_legacy_mt_schema
+from .unit_spec import UnitSpec
+
+if TYPE_CHECKING:  # annotations only
+    import os
+
+    from ...templates import Registry
+    from ..polymers import Network
+    from .flms_gen import FlmsParamGen
 
 
 class FlmsFactory:
@@ -30,52 +29,80 @@ class FlmsFactory:
     """
 
     @classmethod
-    def create(cls, hx_type: str, params: dict, v_size: float):
-        """Create filament components for the given helix type.
+    def create(
+        cls,
+        hx_type: str,
+        params: dict[str, Any],
+        v_size: float,
+        occ: float,
+        registry: "Registry | None" = None,
+        data_path: "str | os.PathLike | None" = None,
+    ) -> tuple[
+        list[UnitSpec], "FlmsParamGen", type["Network"], dict[str, Any]
+    ]:
+        """Create the filament components for a helix type.
+
+        The caller builds the network with
+        ``NetworkCls(voi=..., v_size=..., **net_kwargs)``.
 
         Args:
-            hx_type (str): Helix type identifier (``"mt"`` for
-                microtubule, ``"actin"`` for actin).
-            params (dict): Parsed ``.flms`` configuration dict.
-            v_size (float): Voxel size in Angstroms.
+            hx_type (str): Helix type, ``"mt"`` for microtubule or
+                ``"actin"`` for actin.
+            params (dict[str, Any]): Parsed ``.flms`` configuration dict.
+            v_size (float): Voxel size in A.
+            occ (float): Target occupancy in percent, in [0, 100],
+                already resolved from any ``(lo, hi)`` range by the
+                caller.
+            registry (polnet.templates.Registry | None): Loaded
+                template registry, from which the repeat-unit
+                densities are read. Required for ``"mt"`` and
+                ``"actin"``. Defaults to None.
+            data_path (str | os.PathLike | None): The config's ``input``
+                folder; only the actin build reads it, to resolve
+                ``ACT_PATHS_FILE``.
 
         Returns:
-            tuple: A 4-tuple ``(fiber_unit, param_gen, NetworkCls,
-            net_kwargs)`` where *fiber_unit* is the structural
-            repeat, *param_gen* the stochastic parameter
-            generator, *NetworkCls* the network class to
-            instantiate, and *net_kwargs* extra keyword arguments
-            for its constructor.
+            tuple: ``(units, param_gen, NetworkCls, net_kwargs)``.
+            *units* is a ``list[UnitSpec]`` with one entry per
+            repeat-unit species; a species' ``mmer_id`` (the id
+            ``Polymer.get_mmer_id`` reports for its monomers) is its
+            index in *units*. Index 0 is the network's filament unit
+            (the MT dimer or the actin subunit). An MT build with
+            ``MT_DECORATIONS`` then appends one ``role="decoration"``
+            entry per species, in ``MT_DECORATIONS`` order, and one
+            with ``MT_LUMEN`` appends one ``role="lumen"`` entry per
+            code, in ``MT_LUMEN["codes"]`` order. An actin build puts
+            the ``role="arp23"`` Arp2/3 complex at index 1.
+            *param_gen* is a :class:`FlmsParamGen`, *NetworkCls* is
+            the network class, and *net_kwargs* holds every
+            constructor argument of *NetworkCls* except ``voi`` and
+            ``v_size``.
 
         Raises:
-            ValueError: If *hx_type* is not ``"mt"`` or
-                ``"actin"``.
+            ValueError: If *hx_type* is unknown; if *registry* is
+                None for an MT or actin build; if *params* holds a
+                1.x key (see :func:`~.mt.reject_legacy_mt_schema`
+                and :func:`~.actin.reject_legacy_actin_schema`); or
+                if the MT or actin build rejects the configuration
+                (for example ``ACT_PATHS_FILE`` combined with
+                branching, or naming a missing or empty file).
         """
         if hx_type == "mt":
-            fiber_unit = MTUnit(
-                sph_rad=params["HX_MMER_RAD"],
-                mt_rad=params["MT_RAD"],
-                n_units=int(params["MT_NUNITS"]),
-                v_size=v_size,
+            reject_legacy_mt_schema(params)
+            if registry is None:
+                raise ValueError(
+                    "registry is required when hx_type == 'mt' to "
+                    "resolve MT_DIMER_CODE."
+                )
+            return create_mt(params, v_size, occ, registry)
+        if hx_type == "actin":
+            reject_legacy_actin_schema(params)
+            if registry is None:
+                raise ValueError(
+                    "registry is required when hx_type == 'actin' to "
+                    "resolve ACT_MONOMER_CODE."
+                )
+            return create_actin(
+                params, v_size, occ, registry, data_path=data_path
             )
-            param_gen = FlmsParamGen()
-            net_cls = NetHelixFiber
-            net_kwargs = dict(
-                unit_diam=(params["MT_RAD"] + 0.5 * params["HX_MMER_RAD"])
-                * 2.4,
-            )
-        elif hx_type == "actin":
-            fiber_unit = FiberUnitSDimer(
-                sph_rad=params["HX_MMER_RAD"],
-                v_size=v_size,
-            )
-            param_gen = HxParamGenBranched()
-            net_cls = NetHelixFiberB
-            net_kwargs = dict(
-                b_prop=params["A_BPROP"],
-                max_p_branch=int(params["A_MAX_P_BRANCH"]),
-            )
-        else:
-            raise ValueError(f"Unsupported helix type: {hx_type}")
-
-        return fiber_unit, param_gen, net_cls, net_kwargs
+        raise ValueError(f"Unsupported helix type: {hx_type}")

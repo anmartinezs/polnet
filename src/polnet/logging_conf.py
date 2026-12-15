@@ -1,11 +1,8 @@
-"""Centralised logging configuration for the Polnet package.
+"""Centralised logging configuration for the PolNet package.
 
 Provides :func:`setup_logger` and the package-wide ``_LOGGER``
-singleton.  Call :func:`setup_logger` once at application start-up
+singleton. Call :func:`setup_logger` once at application start-up
 to attach a rotating file handler and a console handler.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
 """
 
 import logging
@@ -19,13 +16,21 @@ def setup_logger(
     log_folder: Path,
     console_level: int = logging.WARNING,
     file_level: int = logging.DEBUG,
-):
-    """Set up the logger with console and file handlers.
+) -> None:
+    """Attach a console and a rotating file handler to the package logger.
+
+    The handlers the ``polnet`` logger already has are removed first
+    (without closing them), so a second call replaces them. The logger's
+    level becomes the lower of the two levels and it stops propagating to
+    the root logger.
 
     Args:
-        log_folder: Directory for log files.
-        console_level: Minimum level for terminal output (default WARNING).
-        file_level: Minimum level for file output (default DEBUG).
+        log_folder (Path): Directory of the log file ``polnet.log``,
+            created with its parents when missing. The file rotates at
+            5 000 000 bytes and five backups are kept.
+        console_level (int): Minimum ``logging`` level of the console
+            handler, which writes to stderr.
+        file_level (int): Minimum ``logging`` level of the file handler.
     """
     if _LOGGER.hasHandlers():
         _LOGGER.handlers.clear()
@@ -33,7 +38,7 @@ def setup_logger(
     log_folder.mkdir(parents=True, exist_ok=True)
     log_file = log_folder / "polnet.log"
 
-    # Root logger level must be the lowest of the two handlers
+    # The logger's level must be the lowest of the two handlers' levels
     _LOGGER.setLevel(min(console_level, file_level))
 
     # --- Console Handler ---
@@ -51,7 +56,8 @@ def setup_logger(
     )
     file_handler.setLevel(file_level)
     file_format = logging.Formatter(
-        "%(asctime)s,%(msecs)03d | %(levelname)-8s | %(name)s | %(module)s:%(lineno)d | %(message)s",
+        "%(asctime)s,%(msecs)03d | %(levelname)-8s | %(name)s | "
+        "%(module)s:%(lineno)d | %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
     file_handler.setFormatter(file_format)

@@ -1,0 +1,37 @@
+# Atomistic POPC bilayer on a small curvatubes surface (1280 x 1280 x 640 A),
+# membrane only, on the GPU, rendered at 5 A.
+metadata:
+    version: "1.0"
+    date: "2026-09-22"
+folders:
+    root: null
+    input: "data"
+    output: "results/curved_membrane_patch"
+global:
+    ntomos: 1
+    seed: 42
+sample:
+    voi_shape: [128, 128, 64]              # voxels at v_size; every axis must be even
+                                           # (the curvatubes solver stops on an odd one)
+    voi_offset: [4, 4, 4]
+    v_size: 10.0                     # construction (placement + collision) voxel size;
+                                     # the render may use a finer one
+    membranes:
+        - "in_mbs/curvatubes.mbs"
+    filaments: []
+    pns: []
+    pms: []
+render:
+    v_size: 5.0                      # target resolution of the render
+    outputs: [density, labels, instances]
+    density_model: scattering
+    resolution_A: 10.0
+    gaussian_sigma_factor: 0.225
+    ice_density_g_cm3: 0.93
+    ice_texture_amplitude: 0.0
+    ice_texture_length_A: 3.0
+    label_occupancy: 0.5
+    band_occupancy: core          # lipid band: full (|d| <= d_max) or core (|d| <= band_core_A)
+    band_core_A: 15.0
+    device: "auto"                # every visible CUDA device, or the CPU without one
+    tile_budget_gb: 4.0

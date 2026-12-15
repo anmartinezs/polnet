@@ -1,0 +1,41 @@
+# Smoke test of the Docker images (docker/smoke_test.sh): a POPC vesicle
+# (r = 100 A) with one membrane protein and one cytosolic protein, rendered
+# at 10 A with a tilt series and its IMOD reconstruction. It exercises the
+# template cache (written on the first run), the lipid packing, the render
+# and IMOD `tilt`. The device is given on the command line (--device).
+metadata:
+    version: "1.0"
+    date: "2026-12-07"
+folders:
+    root: null
+    input: "data"
+    output: "results/docker_smoke"
+global:
+    ntomos: 1
+    seed: 42
+sample:
+    voi_shape: [48, 48, 36]
+    voi_offset: [4, 4, 4]
+    v_size: 10.0
+    membranes:
+        - "in_mbs/vesicle_r100.mbs"
+    filaments: []
+    pns:
+        - "in_pns/3gl1.pns"
+    pms:
+        - "in_pms/mb_5tqq.pms"
+render:
+    v_size: 10.0
+    outputs: [density, labels, instances, mics, rec]
+    density_model: scattering
+    resolution_A: 20.0
+    gaussian_sigma_factor: 0.225
+    ice_density_g_cm3: 0.93
+    ice_texture_amplitude: 0.0
+    ice_texture_length_A: 3.0
+    label_occupancy: 0.5
+    band_occupancy: core
+    band_core_A: 15.0
+    device: "cpu"
+    tile_budget_gb: 4.0
+    tem: "in_tem/default.tem"

@@ -1,11 +1,8 @@
-"""SAWLC polymer network for cytosolic protein placement.
+"""SAWLC polymer network for protein placement.
 
-Defines :class:`NetSAWLC`, which distributes self-avoiding
-worm-like chain (SAWLC) polymers inside a 3-D VOI up to a
-target occupancy fraction.
-
-:author: Antonio Martinez-Sanchez
-:maintainer: Juan Diego Gallego Nicolás
+Defines :class:`NetSAWLC`, which grows self-avoiding worm-like
+chain (SAWLC) polymers inside a 3-D VOI, or on a surface mesh when
+one is given, up to a target occupancy percentage.
 """
 
 import random
@@ -23,62 +20,88 @@ from ...utils.utils import points_distance
 
 
 class NetSAWLC(Network):
-    """Network of Self-Avoiding Worm-Like Chain (SAWLC) polymers.
+    """Network of self-avoiding worm-like chain (SAWLC) polymers.
 
-    Distributes cytosolic SAWLC polymer chains inside a 3-D VOI
-    until a target occupancy percentage is reached.
+    Grows chains in the free voxels of a 3-D VOI, or on the vertices of a
+    surface mesh (``poly``), up to a target occupancy
+    (:meth:`build_network`). Every placed monomer is carved out of the VOI;
+    the VOI check against those voxels is the only test between chains.
+
+    The occupancy is a percentage. Without ``poly`` it is 100 times the
+    summed volume of the monomers over the volume of the VOI's free voxels
+    at construction. With ``poly`` it is 100 times the summed area of the
+    monomers, each counted as a disc of the diameter of its surface, over
+    the area of ``poly``.
+
+    Args:
+        voi (np.ndarray): ``(X, Y, Z)`` VOI, ``True`` (or positive) where
+            free. A bool array is carved in place by
+            :meth:`build_network`; an array of another dtype is binarised
+            into a copy, which is the one carved (:attr:`voi`).
+        v_size (float): Voxel size in A. It is not checked here.
+        l_length (float): Shortest link in A: every monomer attempt draws
+            its link length uniformly in ``[l_length, 2 * l_length]``.
+        m_surf (vtk.vtkPolyData): Monomer reference surface, in A; a
+            monomer is a copy of it rotated about the origin and
+            translated to its position.
+        max_p_length (float): Upper end, in A, of the range the maximum
+            length of each polymer is drawn from.
+        occ (float): Target occupancy, a percentage in ``[0, 100]``, both
+            ends accepted.
+        over_tolerance (float): Overlap tolerance, a fraction in ``[0, 1]``
+            (both ends accepted) of a monomer's surface vertices. A
+            candidate is rejected when more than this fraction of its
+            vertices lie outside the VOI array or on voxels that are not
+            free, or when more than this fraction of the vertices of a
+            monomer of its own chain lie inside it. At 0, the default, one
+            such vertex rejects it; at 1 no candidate is rejected.
+        poly (vtk.vtkPolyData | None): Surface mesh with point normals.
+            When given, this class grows its chains as
+            :class:`~polnet.sample.pns.swalc.SAWLCPoly`, with the monomers
+            on the vertices of the mesh.
+        svol (np.ndarray | None): Bool sub-volume of the monomer in VOI
+            voxels, ``False`` inside the monomer, carved out of the VOI at
+            every placed monomer. :meth:`build_network` requires it.
+        tries_mmer (int): Attempt budget of one polymer: a failed monomer
+            attempt ends the polymer once the polymer has made this many
+            attempts or more, the seed included.
+        tries_pmer (int): The network stops after ``tries_pmer + 1``
+            consecutive seeds rejected by the VOI check; the count restarts
+            each time a polymer is added.
+        rots (np.ndarray | None): ``(N, 4)`` rotation quaternions
+            ``(w, x, y, z)``, given to the monomers in placement order and
+            cyclically; ``None`` leaves the rotations to the chains.
+        rot_id (int): Index in ``rots`` of the first rotation used.
+
+    Raises:
+        ValueError: If ``l_length`` is not positive, ``max_p_length`` is
+            negative, ``occ`` is outside ``[0, 100]``, ``over_tolerance``
+            is outside ``[0, 1]``, ``tries_mmer`` or ``tries_pmer`` is
+            below 1, or ``rots`` is empty or its first entry does not have
+            4 elements.
+        TypeError: If ``m_surf`` or a given ``poly`` is not a
+            ``vtk.vtkPolyData``, or ``svol`` is neither ``None`` nor an
+            object with a length.
     """
 
     def __init__(
         self,
-        voi,
-        v_size,
-        l_length,
-        m_surf,
-        max_p_length,
-        occ,
-        over_tolerance=0,
-        poly=None,
-        svol=None,
-        tries_mmer=50,
-        tries_pmer=10,
-        rots=None,
-        rot_id=0,
-    ):
-        """Initialise a SAWLC polymer network.
+        voi: np.ndarray,
+        v_size: float,
+        l_length: float,
+        m_surf: vtk.vtkPolyData,
+        max_p_length: float,
+        occ: float,
+        over_tolerance: float = 0,
+        poly: vtk.vtkPolyData | None = None,
+        svol: np.ndarray | None = None,
+        tries_mmer: int = 50,
+        tries_pmer: int = 10,
+        rots: np.ndarray | None = None,
+        rot_id: int = 0,
+    ) -> None:
 
-        Args:
-            voi (numpy.ndarray): 3-D boolean/numeric VOI array.
-            v_size (float): Voxel size in Angstroms.
-            l_length (float): Link (step) length in Angstroms;
-                must be > 0.
-            m_surf (vtk.vtkPolyData): Monomer reference surface.
-            max_p_length (float): Maximum allowed polymer length
-                in Angstroms.
-            occ (float): Target occupancy percentage in [0, 100].
-            over_tolerance (float): Allowed surface overlap
-                fraction in [0, 1) (default 0).
-            poly (vtk.vtkPolyData, optional): If provided,
-                restricts monomer placement to this surface.
-            svol (numpy.ndarray, optional): Monomer sub-volume
-                for VOI carving (default None).
-            tries_mmer (int): Placement attempts per monomer
-                before aborting the polymer (default 50).
-            tries_pmer (int): Total polymer placement retries
-                (default 10).
-            rots (array-like, optional): Pre-defined rotation
-                quaternion array; consumed sequentially if
-                provided.
-            rot_id (int): Starting index into rots (default 0).
-
-        Raises:
-            ValueError: If l_length, max_p_length, occ,
-                over_tolerance, tries_mmer, or tries_pmer are out
-                of range.
-            TypeError: If m_surf or poly is not a vtkPolyData.
-        """
-
-        super(NetSAWLC, self).__init__(voi, v_size, svol=svol)
+        super().__init__(voi, v_size, svol=svol)
 
         if l_length <= 0:
             raise ValueError("l_length must be > 0.")
@@ -88,8 +111,10 @@ class NetSAWLC(Network):
             raise ValueError("max_p_length must be >= 0.")
         if occ < 0 or occ > 100:
             raise ValueError("occ must be in [0, 100].")
-        if over_tolerance < 0 or over_tolerance > 100:
-            raise ValueError("over_tolerance must be in [0, 100].")
+        if over_tolerance < 0 or over_tolerance > 1:
+            raise ValueError(
+                f"over_tolerance must be in [0, 1], got {over_tolerance}."
+            )
         if poly is not None:
             if not isinstance(poly, vtk.vtkPolyData):
                 raise TypeError("poly must be a vtkPolyData.")
@@ -116,13 +141,66 @@ class NetSAWLC(Network):
         if self.__poly is not None:
             self._poly_area = poly_surface_area(self.__poly)
 
-    def build_network(self):
+    def _new_polymer(
+        self,
+        poly: vtk.vtkPolyData | None,
+        l_length: float,
+        m_surf: vtk.vtkPolyData,
+        p0: np.ndarray,
+        rot: np.ndarray | None,
+    ) -> SAWLC | SAWLCPoly:
+        """Start a chain at ``p0``: free in the VOI, or on ``poly``.
+
+        The one place :meth:`build_network` picks the polymer class, so
+        a subclass can start its chains as another one (the membrane
+        proteins' field path, ``sample/pms/pm_field.py``).
+
+        Args:
+            poly (vtk.vtkPolyData | None): Membrane surface, or None.
+            l_length (float): Link length in A.
+            m_surf (vtk.vtkPolyData): Monomer reference surface.
+            p0 (np.ndarray): Seed point.
+            rot (np.ndarray | None): Seed rotation quaternion.
+
+        Returns:
+            SAWLC | SAWLCPoly: :class:`SAWLC` without ``poly``,
+            :class:`SAWLCPoly` with it.
+        """
+        if poly is None:
+            return SAWLC(l_length, m_surf, p0, rot=rot)
+        return SAWLCPoly(poly, l_length, m_surf, p0, rot=rot)
+
+    def build_network(self) -> None:
         """Grow SAWLC chains until the occupancy target is met.
 
-        Places polymers one at a time; each polymer grows until
-        max_p_length is reached or monomer placement fails after
-        tries_mmer attempts.  The whole procedure retries up to
-        tries_pmer times.
+        Polymers are placed one at a time. A seed is a random vertex of
+        ``poly`` or, without it, a uniform point of the VOI's box; a seed
+        that fails the VOI check is counted in :attr:`pmer_fails` and
+        another one is drawn. The polymer then grows by monomer attempts,
+        each with a link length uniform in ``[l_length, 2 * l_length]``,
+        until the next monomer would take its length to a maximum drawn
+        uniformly in ``[0, max_p_length]``, the occupancy target is met,
+        or an attempt fails once the polymer has made ``tries_mmer``
+        attempts or more (seed included). It is then added to the network,
+        even with its seed alone. The loop ends when the occupancy target
+        is met or after ``tries_pmer + 1`` consecutive rejected seeds;
+        with ``occ`` 0 it does not start.
+
+        A polymer that is growing counts towards the target by volume in
+        both routes (100 times its volume over the VOI volume); with
+        ``poly`` it counts by area only once it is added.
+
+        Raises:
+            TypeError: At the first seed that passes the VOI check, if
+                ``svol`` is not a bool ``np.ndarray`` (``None`` included);
+                at the first seed, if ``rots`` is given and its entries
+                are not ``np.ndarray``.
+            ValueError: At the first seed, if ``v_size`` is not positive
+                or the diameter of ``m_surf`` is 0 (an empty surface).
+            IndexError: At the first seed, if ``rot_id`` is past the end
+                of ``rots``.
+            AttributeError: At the first seed, if ``poly`` is given and
+                has no point normals.
         """
 
         c_try = 0
@@ -151,18 +229,9 @@ class NetSAWLC(Network):
             hold_rot = None
             if self.__rots is not None:
                 hold_rot = self.__rots[rot_id]
-            if self.__poly is None:
-                hold_polymer = SAWLC(
-                    self.__l_length, self.__m_surf, p0, rot=hold_rot
-                )
-            else:
-                hold_polymer = SAWLCPoly(
-                    self.__poly,
-                    self.__l_length,
-                    self.__m_surf,
-                    p0,
-                    rot=hold_rot,
-                )
+            hold_polymer = self._new_polymer(
+                self.__poly, self.__l_length, self.__m_surf, p0, hold_rot
+            )
             if hold_polymer.get_monomer(-1).overlap_voi(
                 self._voi,
                 self._v_size,
@@ -212,6 +281,8 @@ class NetSAWLC(Network):
                         self.add_monomer_to_voi(
                             hold_polymer.get_monomer(-1), self._svol
                         )
+                        # The growing polymer counts by volume in both routes;
+                        # add_polymer() below counts it by area with poly.
                         hold_occ = self._pl_occ + 100.0 * (
                             hold_polymer.vol / self._vol
                         )

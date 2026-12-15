@@ -1,0 +1,294 @@
+# Microtubule filament, short variant of mt.flms (8-10 dimers, low
+# occupancy) for small scenes
+# Whole-lattice MT built as N closed protofilaments with an optional
+# helical supertwist.  The network places each MT with a uniformly
+# random 3D orientation and accepts or rejects it as a single unit
+# (no partial MTs are ever stamped).
+
+FLMS_TYPE = mt
+
+# ---- Dimer density ----
+# MT_DIMER_CODE names a template registry entry (see
+# data/templates/registry.yaml); the collision footprint is rendered
+# from its atoms at the sample voxel size and cached.  The template's
+# local frame is the full alpha-beta dimer, centroid-centered, with
+# axes: +x radial outward, +y tangential, +z along the protofilament
+# (alpha -> beta) -- see data/templates/registry.yaml provenance.  If
+# the entry does not match this frame, fix it in the registry's
+# local_frame (data/templates/registry.yaml) rather than mutating
+# the template or the .flms file.
+# The template is one dimer cut from a patch of the 6DPV lattice
+# (three protofilaments by two dimers); the frame is derived from
+# its neighbours in the patch, not fitted.
+# The shipped code, 6dpv_dimer_tails, is that dimer plus one
+# representative conformer of the disordered C-terminal tails
+# (alpha 438-451, beta 427-445, by label_seq), grown with
+# PeptideBuilder.  The modelled atoms and the frame are those of
+# 6dpv_dimer.  The tails restore density that the cryo-EM
+# reconstruction does not resolve, so the wall is not thinner and
+# crisper than a real one.
+MT_DIMER_CODE = 6dpv_dimer_tails
+MT_MMER_ISO = 0.1                   # Isosurface threshold for the VTK
+                                    # stamping surface, on the [0, 1]
+                                    # normalised footprint.
+MT_SURF_DEC = 0.9                   # VTK polygon decimation ratio
+                                    # (0 = keep all triangles,
+                                    # 1 = maximal reduction).
+
+# ---- Surface-lattice geometry ----
+# The cylinder radius is emergent:  r = MT_MON_WIDTH / (2 sin(pi/MT_N_PF))
+# Do NOT set MT_RAD directly: MT_RAD and MT_NUNITS are 1.x keys,
+# rejected at load time with a message that names the key to use.
+#
+# MT_N_PF and MT_N_DIMERS accept either a scalar or a (lo, hi) tuple
+# sampled uniformly per microtubule.  All protofilaments of a given
+# MT share the drawn values.
+#
+# The helical start number is derived from N, not configured:
+#   S = 3 for N <= 15, S = 4 for N >= 16.
+# The 1.x key MT_START is rejected at load time.
+#
+# Supertwist handedness and pitch are derived from N, S, the monomer
+# length a (MT_MON_LEN) and the lateral width w (MT_MON_WIDTH) by the
+# lattice-closure rule (Chretien & Wade 1991):
+#   delta = S * a / N - 3 * a / 13
+#   tan(theta) = delta / w
+#   pitch = 2 * pi * r / |tan(theta)|,  r = w / (2 sin(pi / N))
+# N = 13 is straight (delta = 0, pitch = inf); N = 14 and 15 are
+# left-handed (about -0.73 and -1.36 deg); N = 11, 12 and 16 are right-handed.
+# The 1.x key MT_ST_PITCH is rejected at load time.
+MT_N_PF = (11, 16)                  # Protofilaments; allowed range 11-16.
+MT_MON_LEN = 40.9                   # Monomer longitudinal length 'a'
+                                    # (A).  Measured monomer repeat;
+                                    # dimer step is 81.8 A.  6DPV
+                                    # header: 8.754 A rise/subunit at
+                                    # -25.766 deg (3-start, 14 PF ->
+                                    # 40.85 A/monomer); 7SJ7 header:
+                                    # 81.5 A per dimer (13 PF).
+MT_MON_WIDTH = 53.2                 # Monomer lateral width 'w' (A).
+                                    # Measured on the shipped 6DPV
+                                    # cut: neighbour chord 53.26 A,
+                                    # circle-implied 53.14 A (14 PF).
+
+# ---- Per-MT build ----
+# Total axial length of a single MT is
+#   L = MT_N_DIMERS * 2 * MT_MON_LEN
+# Any MT whose bounding box cannot fit inside the VOI at its sampled
+# orientation is silently rejected by the placer -- keep MT_N_DIMERS
+# small enough that the LARGEST drawn value still fits your VOI.
+# In the 3000 x 3000 x 2500 A volume of config/all_features.yaml a
+# range of (10, 20), 818 to 1636 A, fits at any orientation. This
+# file's (8, 10), 654 to 818 A, is for the 1400 x 1400 x 800 A volume
+# of config/proteoliposome_scene.yaml.
+MT_N_DIMERS = (8, 10)               # 654-818 A: fits a 1400 x 1400 x 800 A box
+
+# ---- Optional outward curl ----
+# "Banana-peel" depolymerisation curl applied to every PF of an MT
+# that exhibits curl (shared PFCurl across PFs).  Leave MT_CURL_PROB
+# at 0 to disable; the curl math stays inert.
+MT_CURL_PROB = 0.1                  # Bernoulli probability in [0, 1]
+                                    # that an MT has any curl at all.
+MT_CURL_FRACTION = (0.1, 0.25)      # Fraction of each PF's total arc
+                                    # that is curled, (lo, hi) in
+                                    # [0, 1].  onset_arc = (1 - f) * L.
+MT_CURL_KAPPA = (0.0015, 0.003)     # Curl magnitude kappa_max (1/A),
+                                    # (lo, hi) >= 0.
+MT_CURL_RAMP_FRAC = (0.6, 1)        # Half-cosine ramp length as a
+                                    # fraction of the curled segment,
+                                    # (lo, hi) in [0, 1].
+
+# ---- Optional whole-MT planar bend ----
+# Soft centerline curvature applied to the entire microtubule: the
+# straight cylinder axis is mapped onto a planar arc in a per-MT
+# random azimuthal direction phi (drawn uniformly in [0, 2*pi)).
+# Curvature follows a half-cosine ramp identical in shape to MT_CURL_*
+# but applied one level above — to the MT centerline rather than each
+# protofilament meridian.  The bend pivots at the MT base (z = 0 in
+# lattice-local coordinates), so the base dimer stays put and the tip
+# swings.
+#
+# MT_BEND_* is INDEPENDENT of MT_CURL_*: the two Bernoulli draws fire
+# separately and a single MT can exhibit both a bend and a curl.
+#
+# Physical note: kappa is in 1/A.  A radius of curvature 1/kappa below
+# a few thousand A starts to look unphysical for real microtubules;
+# no hard upper bound is enforced, so choose kappa carefully.
+MT_BEND_PROB = 0.3                  # Bernoulli probability in [0, 1]
+                                    # that an MT exhibits a whole-
+                                    # lattice bend.
+MT_BEND_KAPPA = (1e-4, 3e-4)        # Bend magnitude kappa_max (1/A),
+                                    # (lo, hi) >= 0.  1e-4 corresponds
+                                    # to a radius of curvature of
+                                    # 10 000 A (1 um).
+MT_BEND_ONSET_FRAC = (0.0, 0.0)     # Fraction of the nominal MT arc
+                                    # (the drawn MT_N_DIMERS length,
+                                    # before the MT_END_SPREAD
+                                    # shortfalls) at which the bend
+                                    # ramp begins,
+                                    # (lo, hi) in [0, 1].  Default
+                                    # (0, 0) bends from the base.
+MT_BEND_RAMP_FRAC = (1.0, 1.0)      # Fraction of the nominal MT arc
+                                    # over which kappa ramps 0 ->
+                                    # kappa_max, (lo, hi) in [0, 1].
+                                    # Default (1, 1) gives a
+                                    # full-length smooth ramp: the
+                                    # MT is straight near the base
+                                    # and increasingly curved toward
+                                    # the tip.
+
+# ---- Lattice disorder ----
+# Per-dimer rigid perturbation applied after the whole-MT bend and
+# before the rigid (p0, base_q) placement: a small translation with
+# isotropic normal components, plus a small rotation by a normal
+# angle about a uniformly random axis.  The two standard deviations
+# below are drawn per microtubule, once each, from the (lo, hi)
+# ranges; every dimer of that MT then draws its own translation and
+# rotation from those standard deviations.  (0, 0) disables jitter.
+# There is no intra-MT collision check on the jittered lattice.
+MT_JITTER_TRANS = (0.5, 2.0)        # Translation jitter std, (lo, hi)
+                                    # in A, >= 0.
+MT_JITTER_ROT = (0.5, 2.0)          # Rotation jitter std, (lo, hi)
+                                    # in degrees, >= 0.
+
+# ---- Plus-end raggedness and lattice holes ----
+# Two site-mask defects, drawn once per microtubule.
+#
+# A spread is drawn per MT from MT_END_SPREAD; each protofilament
+# then independently loses randint(0, spread) dimers at the plus end
+# (high arc length, local +z, the beta-exposed end). The minus end at
+# s = 0 always stays flush. (0, 0) disables raggedness.
+#
+# Holes are a Poisson count with mean MT_HOLE_RATE per micron of
+# axial length; each hole is a rectangle of protofilaments by dimers,
+# its width and height drawn from MT_HOLE_SIZE, anchored at a random
+# site, wrapping in the protofilament index and clipped at the ends.
+# Overlapping holes merge. The wall does not relax around a hole: a
+# site adjacent to one keeps its ideal lattice pose. 0.0 disables
+# holes.
+#
+# Payoff caveat: the microtubules of this file are 65 to 82 nm long
+# (8 to 10 dimers), and real hole densities are of the order of one
+# per micron, so a hole appears in roughly one microtubule in
+# fourteen. MT_HOLE_RATE is in physical units per micron, so a longer
+# MT_N_DIMERS range needs no retuning.
+MT_END_SPREAD = (0, 4)              # Plus-end raggedness, (lo, hi) in
+                                    # dimers, 0 <= lo <= hi.
+MT_HOLE_RATE = 1.0                  # Holes per micron of axial
+                                    # length, >= 0.
+MT_HOLE_SIZE = ((1, 2), (1, 3))     # (n_pf_range, n_dimer_range) for
+                                    # a hole rectangle; each an int
+                                    # (lo, hi) pair, 1 <= lo <= hi.
+
+# ---- Decorations ----
+# Outer-surface decoration species: each entry is one species,
+# its own entity in the motif table, with its own label in the label
+# volume (the label registry, in the motif table's Parquet metadata
+# under polnet.label_registry, gives it type "filament" and the
+# template code as code); 7 (mt_decoration) is the value of the
+# decorations in the Type array of tomo_NNN_poly_den.vtp, not a
+# label.  For each placed microtubule and each species,
+# in this order: a per-MT Bernoulli draw with probability "prob"
+# decides whether that MT carries the species at all; if it does, a
+# per-MT stationary "coverage" and mean "run" length (in sites) are
+# drawn from the two ranges below, and the eligible sites of every
+# protofilament are then filled by a two-state occupied/empty chain
+# tuned to hit that coverage and run length, so occupied sites
+# cluster rather than scatter independently.  Both coverage
+# ranges include 0.0 on purpose: a species that is "present" on an
+# MT at zero coverage places nothing on it.
+# "site" selects the eligible positions: "dimer" is every dimer;
+# "vertex" sits at the four-dimer junction and skips the seam
+# protofilament and the plus-end dimer of each protofilament, since
+# the baked offset assumes real (non-seam) B-lattice neighbours on
+# both sides.
+# "gradient_A" is an axial decay length (A) biasing occupancy toward
+# the plus end; omit the key (as 3j8y_kinesin does below) for a
+# uniform axial profile -- float("inf") cannot be written in a
+# .flms file, since the parser is ast.literal_eval.
+# The registry codes below resolve in the 6dpv_dimer frame (see
+# data/templates/registry.yaml).
+MT_DECORATIONS = (
+    {
+        "code": "3j8y_kinesin",
+        "site": "dimer",
+        "prob": 0.4,
+        "coverage": (0.0, 0.8),
+        "run": (2, 20),
+    },
+    {
+        "code": "3jar_eb3",
+        "site": "vertex",
+        "prob": 0.3,
+        "coverage": (0.0, 0.5),
+        "run": (2, 10),
+        "gradient_A": 2000.0,
+    },
+)
+
+# ---- Luminal particles ----
+# Particles riding inside the microtubule lumen: each code placed is
+# its own entity in the motif table, with its own label in the label
+# volume (the label registry, in the motif table's Parquet metadata
+# under polnet.label_registry, gives it type "filament" and the
+# template code as code); 8 (mt_lumen) is their value in the Type
+# array of tomo_NNN_poly_den.vtp, not a label. For
+# each placed microtubule, a per-MT Bernoulli draw with probability
+# "prob" decides whether it carries any lumen particles at all; if it
+# does, a per-MT "density" (particles per 1000 A of axis) is drawn
+# from the range below, and axial positions are drawn along the
+# lumen by a greedy hard-core point process with a "min_gap_A"
+# centre-to-centre floor. Each kept position becomes one
+# particle: a random one of "codes", touching the inner wall at a
+# random protofilament azimuth, with a uniformly random
+# orientation. Every candidate particle is tested against the VOI,
+# every other polymer, the host microtubule's own wall (the inset is
+# only a bounding-radius estimate, so unlike the outer decorations
+# above the wall is not assumed clear) and the host's earlier
+# particles. Omitting MT_LUMEN places no lumen particles at all: no
+# pass, no draw.
+# The registry codes below resolve in any frame: the lumen
+# pass poses each particle itself, it does not sit on the dimer MAP.
+# The four codes are solid complexes of 212 to 364 kDa
+# (the weight of the biological assembly):
+# pdb_1dgf (catalase), pdb_7jws (aldehyde dehydrogenase 1A1),
+# pdb_5uqc (CRMP2) and pdb_1ohh (F1-ATPase with IF1).
+# They are stand-ins chosen by mass,
+# not proteins identified in the lumen.
+# The inset is the particle's radial offset from the
+# axis: the dimer-centroid radius, minus the dimer's inward radial
+# extent, minus the particle's bounding radius, and not below zero.
+# The bounding radii of the four are about 64 to 76 A at 10 A
+# (the estimate moves by a few A with the voxel size),
+# and the free radius of the lumen is about 59 A at 11
+# protofilaments, 76 A at 13 and 84 A at 14.
+# At 11 every particle is posed on the axis,
+# from 14 up every particle touches the wall,
+# and in between it depends on the species.
+# Not every particle drawn is placed:
+# a candidate that fails a test is dropped and not drawn again.
+# Measured on mt.flms at 10 A,
+# with "prob" 1.0 and 4 particles drawn per 1000 A:
+# 67 to 70 percent are placed at 12 to 16 protofilaments
+# and 42 percent at 11,
+# where pdb_1ohh rarely clears the wall
+# (11 percent when it is the only species).
+MT_LUMEN = {
+    "codes": ("pdb_1dgf", "pdb_7jws", "pdb_5uqc", "pdb_1ohh"),
+    "prob": 0.5,
+    "density": (0.5, 4.0),
+    "min_gap_A": 80.0,
+}
+
+# ---- Per-VOI placement ----
+HX_PMER_OCC = (1, 2)               # Low target occupancy range (percent
+                                    # of VOI volume).  A single MT can
+                                    # consume several percent, so tune
+                                    # this jointly with MT_MAX_TRIES.
+MT_OVER_TOL = 0                     # Allowed overlap fraction, [0, 1].
+MT_MAX_TRIES = 1500                 # Max placement attempts before the
+                                    # builder gives up; crowded scenes
+                                    # need more tries.  The default,
+                                    # 200, is smaller than the actin
+                                    # default (HX_MAX_TRIES, 1000)
+                                    # because each rejected try costs
+                                    # a whole-MT geometry check.

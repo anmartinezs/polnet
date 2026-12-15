@@ -1,7 +1,18 @@
 MB_TYPE = sphere
-MB_LAYER_S_RG = (0.5, 2) # A
 MB_THICK_RG = (25, 35) # A 
 MB_OCC_RG = (0.001, 0.003)
 MB_OVER_TOL = 0
-MB_DEN_CF_RG = (.3, .5)
-MB_MIN_RAD = 75 # A, MB_MAX_RAD allowed as well
+MB_MIN_RAD = 75 # A, lower bound of the radius draw
+# MB_MAX_RAD (A) sets the upper bound. Without it the bound is about 1.7
+# times the longest side of the volume: most spheres are then far larger
+# than the volume and leave only a sliver of membrane, and one that holds
+# the whole volume is drawn again. Set it to at most half the shortest side
+# (docs/user_guide/configuration.md, "Membrane shape keys").
+
+# ---- Atomistic lipids (every membrane is a lipid membrane) ----
+MB_LIPID_CODE = popc_c
+MB_LIPID_N_CONFORMERS = 200
+MB_LIPID_ENSEMBLE = templates/membranes/popc_charmm36_ensemble.pdb
+MB_LIPID_OFFSET_A = 19.55
+MB_LIPID_DEPTH_A = 15.133
+MB_LIPID_AREA_A2 = 64.0
